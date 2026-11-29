@@ -104,22 +104,18 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             Scenes.Clear();
         }
 
-        /// <summary>Activates the scene of the specified type and returns it.</summary>
+        /// <summary>Activates the scene of the specified type, initializing it on first activation, and returns it.</summary>
         public Scene SetScene(Type type)
         {
-            var init = false;
             if (!Scenes.ContainsKey(type))
-            {
                 CreateScene(type);
-                init = true;
-            }
             Logger.Log(LogLevel.Debug, $"Switching to Scene '{type.FullName}'");
             var fromScene = CurrentScene;
             var toScene = Scenes[type];
             CurrentScene = toScene;
-            if (init)
+            if (!toScene.Initialized)
             {
-                Context.InitializeObject(CurrentScene);
+                Context.InitializeObject(toScene);
             }
             fromScene?.OnExit(toScene);
             toScene?.OnEnter(fromScene);
@@ -127,22 +123,18 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             return Scenes[type];
         }
 
-        /// <summary>Activates a scene of the specified type and returns it.</summary>
+        /// <summary>Activates a scene of the specified type, initializing it on first activation, and returns it.</summary>
         public S SetScene<S>() where S : Scene, new()
         {
-            var init = false;
             if(!Scenes.ContainsKey(typeof(S)))
-            {
                 CreateScene<S>();
-                init = true;
-            }
             Logger.Log(LogLevel.Debug, $"Switching to Scene '{typeof(S).FullName}'");
             var fromScene = CurrentScene;
             var toScene = Scenes[typeof(S)];
             CurrentScene = toScene;
-            if(init)
+            if(!toScene.Initialized)
             {
-                Context.InitializeObject(CurrentScene);
+                Context.InitializeObject(toScene);
             }
             fromScene?.OnExit(toScene);
             toScene?.OnEnter(fromScene);
