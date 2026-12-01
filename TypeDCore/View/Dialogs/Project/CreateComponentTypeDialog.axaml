@@ -4,7 +4,7 @@
         x:Class="TypeDCore.View.Dialogs.Project.CreateComponentTypeDialog"
         Title="Create Component" Width="560" Height="720" MinWidth="320" MinHeight="280">
     <Grid RowDefinitions="Auto,*,Auto" Margin="25" RowSpacing="12">
-        <TextBlock Name="ComponentHeading" Text="Create Component" FontSize="26"/>
+        <TextBlock Text="Create Component" FontSize="26"/>
         <ScrollViewer Name="ComponentFields" Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Spacing="6" Margin="0,0,24,0">
                 <Label Content="_Type:" Target="{Binding ElementName=RootType}"/>
@@ -25,7 +25,7 @@
                 <TextBlock Name="NamespaceError" Text="{Binding NamespaceSelectionError}" Foreground="OrangeRed" TextWrapping="Wrap"
                            IsVisible="{Binding NamespaceSelectionError, Converter={x:Static converters:ObjectConverters.IsNotNull}}"/>
                 <Label Name="BaseTypeLabel" Content="_Base type:" Target="{Binding ElementName=ParentComponent}"/>
-                <Grid Name="BaseTypeRow" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                     <StackPanel>
                         <AutoCompleteBox Name="ParentComponent" Text="{Binding BaseTypeText, Mode=TwoWay}"
                                          ItemsSource="{Binding BaseTypeSuggestions}" FilterMode="Contains"
@@ -64,8 +64,8 @@
                 </ListBox>
                 <WrapPanel Orientation="Horizontal">
                     <Button Content="_Add..." Click="AddProperty_Click" Margin="0,0,8,0"/>
-                    <Button Name="EditCustomProperty" Content="_Edit..." Click="EditProperty_Click" IsEnabled="{Binding CanEditDraftProperty}" Margin="0,0,8,0"/>
-                    <Button Name="RemoveCustomProperty" Content="_Remove" Click="RemoveProperty_Click" IsEnabled="{Binding CanEditDraftProperty}"/>
+                    <Button Name="EditCustomProperty" Content="_Edit..." Click="EditProperty_Click" IsEnabled="{Binding CanEditProperty}" Margin="0,0,8,0"/>
+                    <Button Name="RemoveCustomProperty" Content="_Remove" Click="RemoveProperty_Click" IsEnabled="{Binding CanEditProperty}"/>
                 </WrapPanel>
                 <TextBlock Text="{Binding ValidationError}" Foreground="OrangeRed" TextWrapping="Wrap"/>
             </StackPanel>

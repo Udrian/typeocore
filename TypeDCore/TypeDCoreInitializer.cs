@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -55,7 +55,6 @@ namespace TypeDCore
 
         // Commands
         CreateComponentTypeCommand CreateComponentTypeCommand { get; set; }
-        EditComponentTypeCommand EditComponentTypeCommand { get; set; }
         CreateEntityTypeCommand CreateEntityTypeCommand { get; set; }
         CreateSceneTypeCommand CreateSceneTypeCommand { get; set; }
         CreateDrawableTypeCommand CreateDrawableTypeCommand { get; set; }
@@ -125,7 +124,6 @@ namespace TypeDCore
 
             // Commands
             CreateComponentTypeCommand = new CreateComponentTypeCommand(project, Resources);
-            EditComponentTypeCommand = new EditComponentTypeCommand(Resources);
             CreateEntityTypeCommand = new CreateEntityTypeCommand(project, Resources);
             CreateSceneTypeCommand = new CreateSceneTypeCommand(project, Resources);
             CreateDrawableTypeCommand = new CreateDrawableTypeCommand(project, Resources);
@@ -187,7 +185,6 @@ namespace TypeDCore
                 PropertyModel.Unregister(type);
 
             CreateComponentTypeCommand.Dispose();
-            EditComponentTypeCommand.Dispose();
             CreateEntityTypeCommand.Dispose();
             CreateSceneTypeCommand.Dispose();
             CreateDrawableTypeCommand.Dispose();
@@ -522,16 +519,6 @@ namespace TypeDCore
                     root == typeof(TypeOEngine.Typedeaf.Core.Scene).FullName ||
                     root == typeof(TypeOEngine.Typedeaf.Core.Entities.Drawables.Drawable).FullName)
                 {
-                    if (!component.ReadOnly)
-                    {
-                        hook.Menu.Items.Add(new MenuItem
-                        {
-                            Name = "_Edit Component...",
-                            ClickParameter = "LoadedProject",
-                            Click = param => EditorCommandRegistry.Execute("component.edit-type",
-                                new ComponentCommandData { Component = component, Project = param as Project })
-                        });
-                    }
                     hook.Menu.Items.Add(new MenuItem
                     {
                         Name = "Create _Derived Component",
@@ -1103,43 +1090,10 @@ namespace TypeDCore
                 hook.Properties.Add(startingScene);
             }
 
-            var chain = new List<Component>();
-            var visited = new HashSet<Component>();
-            for (var current = hook.Component; current != null; current = current.BaseInheritedComponent)
-            {
-                if (!visited.Add(current))
-                    throw new InvalidOperationException("The component inheritance chain contains a cycle.");
-                chain.Add(current);
-            }
-            var types = chain.Select(ComponentModel.GetType).ToList();
-            var componentType = types[0];
-            var staleInheritance = chain.Take(chain.Count - 1).Select((component, index) => index)
-                .Any(index => types[index] == null || types[index].BaseType?.FullName != chain[index + 1].FullName);
-            IEnumerable<PropertyInfo> reflected;
-            if (!staleInheritance)
-            {
-                if (componentType == null)
-                    return;
-                reflected = componentType.GetProperties();
-            }
-            else
-            {
-                var names = new HashSet<string>(StringComparer.Ordinal);
-                var properties = new List<PropertyInfo>();
-                for (var index = 0; index < chain.Count; index++)
-                {
-                    if (types[index] == null)
-                        continue;
-                    var flags = BindingFlags.Public | BindingFlags.Instance;
-                    if (index != chain.Count - 1)
-                        flags |= BindingFlags.DeclaredOnly;
-                    foreach (var property in types[index].GetProperties(flags))
-                        if (names.Add(property.Name))
-                            properties.Add(property);
-                }
-                reflected = properties;
-            }
-            foreach (var property in reflected)
+            var componentType = ComponentModel.GetType(hook.Component);
+            if(componentType == null)
+                return;
+            foreach (var property in componentType.GetProperties())
             {
                 if (hook.Component.IsRemovedCustomProperty(property.DeclaringType.FullName, property.Name))
                     continue;
@@ -1174,10 +1128,8 @@ namespace TypeDCore
                         Group = typeOPropertyAttribute.Group,
                         DeclaringTypeName = property.DeclaringType.FullName,
                         Type = property.PropertyType,
-                        Value = typeOPropertyAttribute.DefaultValue ?? GetDefaultValue(
-                            componentType != null && property.DeclaringType.IsAssignableFrom(componentType)
-                                ? componentType : property.DeclaringType, property),
-                        FromComponent = declaring ?? ComponentProvider.Load(Project, property.DeclaringType.FullName),
+                        Value = typeOPropertyAttribute.DefaultValue ?? GetDefaultValue(componentType, property),
+                        FromComponent = property.DeclaringType.FullName == componentType.FullName ? hook.Component : ComponentProvider.Load(Project, property.DeclaringType.FullName),
                         ReadOnly = (property.CanWrite && property.GetSetMethod(true).IsPublic) ? false : true
                     });
                 }

@@ -5,8 +5,6 @@ using TypeD.Models.Data;
 using TypeD.View.TreeNodes;
 using TypeDCore.Components;
 using TypeDCore.Models.Data.SettingContexts;
-using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
-using TypeOEngine.Typedeaf.Core.Interfaces;
 
 namespace TypeDCore.ViewModel.Dialogs.Project
 {
@@ -22,7 +20,6 @@ namespace TypeDCore.ViewModel.Dialogs.Project
         }
 
         private readonly List<CustomProperty> customProperties = new();
-        private readonly Dictionary<CustomProperty, CustomProperty> originalProperties = new();
         public IReadOnlyList<CustomProperty> CustomProperties => customProperties;
         public ObservableCollection<PropertyRow> PropertyRows { get; } = new();
         private PropertyRow selectedProperty;
@@ -34,11 +31,9 @@ namespace TypeDCore.ViewModel.Dialogs.Project
                 selectedProperty = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(CanEditProperty));
-                OnPropertyChanged(nameof(CanEditDraftProperty));
             }
         }
         public bool CanEditProperty => SelectedProperty != null && !SelectedProperty.IsInherited;
-        public bool CanEditDraftProperty => CanEditProperty;
         public (CustomProperty Property, Type Type, bool RememberFields)? PropertyPreference { get; private set; }
 
         private Component selectedRoot;
@@ -48,7 +43,6 @@ namespace TypeDCore.ViewModel.Dialogs.Project
         private readonly List<Component> availableBaseTypes;
         private string baseTypeText;
         private bool baseTypeConfirmed;
-        private Component editingComponent;
 
         public IReadOnlyList<Component> RootTypes { get; } = new[]
         {
@@ -81,8 +75,7 @@ namespace TypeDCore.ViewModel.Dialogs.Project
                     automaticNamespace = null;
                 }
 
-                OnParentComponentSet(parents.TryGetValue(value.FullName, out var previousParent) ? previousParent
-                    : availableBaseTypes.FirstOrDefault(component => component.FullName == value.FullName) ?? value);
+                OnParentComponentSet(parents.TryGetValue(value.FullName, out var previousParent) ? previousParent : value);
                 OnPropertyChanged(nameof(SelectedRoot));
                 OnPropertyChanged(nameof(ParentComponentFullName));
                 OnPropertyChanged(nameof(IsEntity));
@@ -139,7 +132,7 @@ namespace TypeDCore.ViewModel.Dialogs.Project
                 ? RootTypes.FirstOrDefault(root => root.FullName == settings.RootType.Value) : null;
             ComponentBaseType = (rememberedRoot ?? initialRoot ?? CoreComponent.EntityComponent()).RootBaseComponent.FullName;
             selectedRoot = RootTypes.First(root => root.FullName == ComponentBaseType);
-            availableBaseTypes = moduleTypes.Concat(GetComponents(Project.ComponentTree.Nodes)).Concat(RootTypes)
+            availableBaseTypes = RootTypes.Concat(moduleTypes).Concat(GetComponents(Project.ComponentTree.Nodes))
                 .Concat(initialRoot == null ? Array.Empty<Component>() : new[] { initialRoot })
                 .GroupBy(component => component.FullName, StringComparer.Ordinal)
                 .Select(group => group.First()).ToList();
@@ -166,8 +159,7 @@ namespace TypeDCore.ViewModel.Dialogs.Project
             ComponentNamespace = QualifyNamespace(ComponentNamespace);
             var explicitBase = initialRoot != null && initialRoot.FullName != ComponentBaseType;
             OnParentComponentSet(explicitBase ? initialRoot
-                : parents.TryGetValue(ComponentBaseType, out var lastParent) ? lastParent
-                : availableBaseTypes.First(component => component.FullName == selectedRoot.FullName));
+                : parents.TryGetValue(ComponentBaseType, out var lastParent) ? lastParent : selectedRoot);
             if (componentNamespace == null && (!RememberFields || string.IsNullOrEmpty(settings.Namespace.Value)))
                 automaticNamespace = ComponentNamespace;
             NamespaceSuggestions = GetComponents(Project.ComponentTree.Nodes)
@@ -199,8 +191,6 @@ namespace TypeDCore.ViewModel.Dialogs.Project
             var namespaceParts = (ComponentNamespace ?? "").Split('.');
             if (NamespaceSelectionError != null)
                 ValidationError = NamespaceSelectionError;
-            else if (editingComponent != null && IsDescendantOrSelf(ParentComponent, editingComponent.FullName))
-                ValidationError = "A component cannot inherit from itself or one of its derived types.";
             else if (ParentComponent?.RootBaseComponent.FullName != ComponentBaseType ||
                 !baseTypeConfirmed || BaseTypeText != ParentComponent.ClassName)
                 ValidationError = "Select an existing base type for the chosen component type.";
@@ -208,13 +198,11 @@ namespace TypeDCore.ViewModel.Dialogs.Project
                 ValidationError = "Enter a valid C# component name that can be used as a file name.";
             else if (string.IsNullOrEmpty(ComponentNamespace) || namespaceParts.Any(part => !IsIdentifier(part)))
                 ValidationError = "Enter a valid C# namespace with valid folder names.";
-            else if (!string.Equals(editingComponent?.FullName, ResultName, OperatingSystem.IsWindows()
-                    ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
-                (GetComponents(Project.ComponentTree.Nodes).Any(component =>
+            else if (GetComponents(Project.ComponentTree.Nodes).Any(component =>
                     string.Equals(component.FullName, ResultName, OperatingSystem.IsWindows()
                         ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) ||
                 File.Exists(Path.Combine(Project.ProjectTypeOPath, "components",
-                    FullNamespace.Replace('.', Path.DirectorySeparatorChar), ComponentName + ".component"))))
+                    FullNamespace.Replace('.', Path.DirectorySeparatorChar), ComponentName + ".component")))
                 ValidationError = $"A component named '{ResultName}' already exists.";
             else if (FindPropertyConflict(Enumerable.Empty<string>()) is string conflict)
                 ValidationError = $"A property named '{conflict}' conflicts with the component name or its base type.";
@@ -226,9 +214,7 @@ namespace TypeDCore.ViewModel.Dialogs.Project
 
         public override void OnParentComponentSet(Component parentComponent)
         {
-            if (availableBaseTypes != null &&
-                (editingComponent == null || !IsDescendantOrSelf(parentComponent, editingComponent.FullName)) &&
-                !availableBaseTypes.Any(component => component.FullName == parentComponent.FullName))
+            if (availableBaseTypes != null && !availableBaseTypes.Any(component => component.FullName == parentComponent.FullName))
             {
                 availableBaseTypes.Add(parentComponent);
                 OnPropertyChanged(nameof(BaseTypeSuggestions));
@@ -288,8 +274,6 @@ namespace TypeDCore.ViewModel.Dialogs.Project
             if (index < 0)
                 throw new InvalidOperationException("The selected property is not a draft property.");
             customProperties[index] = replacement;
-            if (originalProperties.Remove(original, out var source))
-                originalProperties.Add(replacement, source);
             if (PropertyPreference is { } preference && ReferenceEquals(preference.Property, original))
                 PropertyPreference = (replacement, type, preference.RememberFields);
             RefreshPropertyRows();
@@ -300,56 +284,10 @@ namespace TypeDCore.ViewModel.Dialogs.Project
         {
             if (!customProperties.Remove(property))
                 throw new InvalidOperationException("The selected property is not a draft property.");
-            originalProperties.Remove(property);
             if (PropertyPreference is { } preference && ReferenceEquals(preference.Property, property))
                 PropertyPreference = null;
             RefreshPropertyRows();
             Validate();
-        }
-
-        public CustomProperty OriginalProperty(CustomProperty draft) =>
-            originalProperties.TryGetValue(draft, out var original) ? original : null;
-
-        public void InitializeEditing(Component component)
-        {
-            ArgumentNullException.ThrowIfNull(component);
-            if (editingComponent != null)
-                throw new InvalidOperationException("The edit draft has already been initialized.");
-            if (component.BaseInheritedComponent == null)
-                throw new InvalidOperationException("The component has no editable base type.");
-            editingComponent = component;
-            automaticNamespace = null;
-            availableBaseTypes.RemoveAll(candidate => IsDescendantOrSelf(candidate, component.FullName));
-            ComponentName = component.ClassName;
-            ComponentNamespace = component.Namespace;
-            IconName = component.Icon;
-            ComponentUpdatable = component.HasInterface(typeof(IUpdatable));
-            ComponentDrawable = component.HasInterface(typeof(IDrawable));
-            ComponentUpdatableSet = null;
-            ComponentDrawableSet = null;
-            OnParentComponentSet(component.BaseInheritedComponent);
-            OnPropertyChanged(nameof(ComponentUpdatable));
-            OnPropertyChanged(nameof(ComponentDrawable));
-            foreach (var original in component.CustomProperties)
-            {
-                var draft = new CustomProperty(original);
-                customProperties.Add(draft);
-                originalProperties.Add(draft, original);
-            }
-            RefreshPropertyRows();
-            OnPropertyChanged(nameof(BaseTypeSuggestions));
-            OnPropertyChanged(nameof(IconPreview));
-            OnPropertyChanged(nameof(IconText));
-            Validate();
-        }
-
-        private static bool IsDescendantOrSelf(Component candidate, string fullName)
-        {
-            var visited = new HashSet<Component>();
-            for (var current = candidate; current != null && visited.Add(current); current = current.BaseInheritedComponent)
-                if (current.FullName == fullName)
-                    return true;
-            return false;
         }
 
         private void RefreshPropertyRows()

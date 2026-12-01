@@ -45,17 +45,6 @@ namespace TypeDCore.View.Dialogs.Project
                 moduleTypes, settings);
         }
 
-        internal CreateComponentTypeDialog(TypeD.Models.Data.Project project, Component component,
-            IEnumerable<Component> moduleTypes)
-            : this(project, component.Namespace, component.BaseInheritedComponent, moduleTypes, new ComponentCreationSettingContext())
-        {
-            ViewModel.InitializeEditing(component);
-            Title = "Edit Component";
-            ComponentHeading.Text = "Edit Component";
-            CreateButton.Content = "_Continue";
-            RememberFields.IsVisible = false;
-        }
-
         private void Create_Click(object sender, RoutedEventArgs e)
         {
             ViewModel.CommitBaseTypeText();
@@ -101,7 +90,7 @@ namespace TypeDCore.View.Dialogs.Project
         private async void AddProperty_Click(object sender, RoutedEventArgs e) => await EditProperty(null);
         private async void EditProperty_Click(object sender, RoutedEventArgs e)
         {
-            if (ViewModel.CanEditDraftProperty)
+            if (ViewModel.CanEditProperty)
                 await EditProperty(ViewModel.SelectedProperty.Property);
         }
 
@@ -148,7 +137,7 @@ namespace TypeDCore.View.Dialogs.Project
 
         private void RemoveProperty_Click(object sender, RoutedEventArgs e)
         {
-            if (ViewModel.CanEditDraftProperty)
+            if (ViewModel.CanEditProperty)
                 ViewModel.RemoveProperty(ViewModel.SelectedProperty.Property);
         }
     }
