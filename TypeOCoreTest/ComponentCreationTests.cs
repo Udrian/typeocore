@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using TypeD.Helpers;
 using TypeD.Models.Data;
 using TypeD.Models.Data.PropertyDefinitions;
@@ -25,6 +26,141 @@ namespace TypeOCoreTest;
 [Collection("EditorStaticResources")]
 public class ComponentCreationTests
 {
+    [Fact]
+    public void EditComponent_LoadsExistingFieldsAndRejectsInheritanceCycles()
+    {
+        var root = CoreComponent.EntityComponent();
+        var project = MakeProject();
+        var component = new Component
+        {
+            Namespace = "Game.Entities",
+            ClassName = "Actor",
+            BaseInheritedComponent = root,
+            Icon = "actor.png",
+            Interfaces = new List<Type> { typeof(IUpdatable) },
+            CustomProperties = new List<CustomProperty>
+            {
+                new() { Name = "Health", TypeName = typeof(int).FullName, DefaultValue = 10 }
+            }
+        };
+        var derived = new Component { Namespace = "Game", ClassName = "Enemy", BaseInheritedComponent = component };
+        project.ComponentTree.AddNode(component.ClassName, component.FullName, component);
+        project.ComponentTree.AddNode(derived.ClassName, derived.FullName, derived);
+        var type = typeof(CoreComponent).Assembly.GetType("TypeDCore.ViewModel.Dialogs.Project.CreateComponentTypeViewModel", true);
+        var view = Activator.CreateInstance(type, new object[]
+            { null, project, component.Namespace, root, new[] { derived }, new Dictionary<string, string>() });
+        object Get(string name) => type.GetProperty(name).GetValue(view);
+        type.GetMethod("InitializeForEditing").Invoke(view, new object[] { component });
+
+        Assert.Equal("Actor", Get("ComponentName"));
+        Assert.Equal("Game.Entities", Get("ComponentNamespace"));
+        Assert.Equal("actor.png", Get("IconName"));
+        Assert.Equal(true, Get("ComponentUpdatable"));
+        Assert.Equal(false, Get("ComponentDrawable"));
+        Assert.NotSame(component.CustomProperties[0], Assert.Single((IReadOnlyList<CustomProperty>)Get("CustomProperties")));
+        Assert.True((bool)type.GetMethod("Validate").Invoke(view, null));
+        Assert.DoesNotContain(derived.FullName, (IReadOnlyList<string>)Get("BaseTypeSuggestions"));
+        type.GetMethod("OnParentComponentSet").Invoke(view, new object[] { derived });
+        Assert.False((bool)type.GetMethod("Validate").Invoke(view, null));
+        Assert.Contains("cannot inherit", (string)Get("ValidationError"));
+    }
+
+    [Fact]
+    public void EditComponent_ChangesOnlyDefinitionAndSupportsFileUndo()
+    {
+        var parent = CoreComponent.EntityComponent();
+        var json = JsonSerializer.Serialize(new
+        {
+            ClassName = "Actor",
+            Namespace = "Game",
+            BaseInheritedComponent = parent.FullName,
+            TemplateClass = parent.Template.GetType().FullName,
+            Icon = "old.png",
+            Interfaces = new[] { typeof(IDrawable).FullName, "Game.IOther" },
+            Children = new[] { new { ID = "child", FullName = "Game.Child" } },
+            Properties = new[] { new { Name = "Speed", Value = 12 } },
+            CustomProperties = Array.Empty<object>(),
+            Extra = "unchanged"
+        });
+        var helper = typeof(CoreComponent).Assembly.GetType("TypeDCore.Commands.ComponentDefinitionEdit", true);
+        var update = helper.GetMethod("Update", BindingFlags.Static | BindingFlags.NonPublic);
+        var write = helper.GetMethod("Write", BindingFlags.Static | BindingFlags.NonPublic);
+        var properties = new[] { new CustomProperty { Name = "Health", TypeName = typeof(int).FullName, DefaultValue = 5 } };
+        var edited = (string)update.Invoke(null, new object[]
+            { json, "Hero", "Game.Characters", parent, "hero.png", true, false, properties });
+        using (var document = JsonDocument.Parse(edited))
+        {
+            var root = document.RootElement;
+            Assert.Equal("Hero", root.GetProperty("ClassName").GetString());
+            Assert.Equal("Game.Characters", root.GetProperty("Namespace").GetString());
+            Assert.Equal(parent.FullName, root.GetProperty("BaseInheritedComponent").GetString());
+            Assert.Equal("hero.png", root.GetProperty("Icon").GetString());
+            Assert.Equal(new[] { "Game.IOther", typeof(IUpdatable).FullName },
+                root.GetProperty("Interfaces").EnumerateArray().Select(value => value.GetString()));
+            Assert.Equal("Health", root.GetProperty("CustomProperties")[0].GetProperty("Name").GetString());
+            Assert.Equal(12, root.GetProperty("Properties")[0].GetProperty("Value").GetInt32());
+            Assert.Equal("Game.Child", root.GetProperty("Children")[0].GetProperty("FullName").GetString());
+            Assert.Equal("unchanged", root.GetProperty("Extra").GetString());
+        }
+        var scene = CoreComponent.SceneComponent();
+        var sceneJson = (string)update.Invoke(null, new object[]
+            { json, "Level", "Game", scene, null, true, true, Array.Empty<CustomProperty>() });
+        using (var document = JsonDocument.Parse(sceneJson))
+        {
+            var root = document.RootElement;
+            Assert.Equal(scene.FullName, root.GetProperty("BaseInheritedComponent").GetString());
+            Assert.Equal(scene.Template.GetType().FullName, root.GetProperty("TemplateClass").GetString());
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("Icon").ValueKind);
+            Assert.Equal(new[] { "Game.IOther" },
+                root.GetProperty("Interfaces").EnumerateArray().Select(value => value.GetString()));
+        }
+        var inheritedParent = new Component
+        {
+            Namespace = "Game",
+            ClassName = "BaseActor",
+            BaseInheritedComponent = parent,
+            Template = parent.Template,
+            Interfaces = new List<Type> { typeof(IUpdatable) }
+        };
+        var inheritedJson = (string)update.Invoke(null, new object[]
+            { json, "Actor", "Game", inheritedParent, null, true, false, Array.Empty<CustomProperty>() });
+        using (var document = JsonDocument.Parse(inheritedJson))
+            Assert.Equal(new[] { "Game.IOther" },
+                document.RootElement.GetProperty("Interfaces").EnumerateArray().Select(value => value.GetString()));
+
+        var directory = Path.Combine(Path.GetTempPath(), "typeo-edit-" + Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var oldPath = Path.Combine(directory, "Actor.component");
+            var newPath = Path.Combine(directory, "Hero.component");
+            var userCode = Path.Combine(directory, "Actor.cs");
+            var generatedCode = Path.Combine(directory, "Actor.typed.cs");
+            var dependent = Path.Combine(directory, "Enemy.component");
+            File.WriteAllText(oldPath, json);
+            File.WriteAllText(userCode, "user code");
+            File.WriteAllText(generatedCode, "generated code");
+            File.WriteAllText(dependent, "dependent component");
+            write.Invoke(null, new object[] { oldPath, newPath, json, edited });
+            Assert.False(File.Exists(oldPath));
+            Assert.Equal(edited, File.ReadAllText(newPath));
+            Assert.Equal("user code", File.ReadAllText(userCode));
+            Assert.Equal("generated code", File.ReadAllText(generatedCode));
+            Assert.Equal("dependent component", File.ReadAllText(dependent));
+            write.Invoke(null, new object[] { newPath, oldPath, edited, json });
+            Assert.Equal(json, File.ReadAllText(oldPath));
+            Assert.False(File.Exists(newPath));
+            File.WriteAllText(newPath, "existing");
+            Assert.Throws<TargetInvocationException>(() => write.Invoke(null, new object[] { oldPath, newPath, json, edited }));
+            Assert.Equal(json, File.ReadAllText(oldPath));
+            Assert.Equal("existing", File.ReadAllText(newPath));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public void DraftProperties_ShowInheritedAndRejectConflictsAfterChangingBase()
     {
@@ -582,6 +718,9 @@ public class ComponentCreationTests
             .Invoke(initializer, new object[] { componentBrowser });
         CheckMenu(Assert.Single(componentBrowser.Menu.Items, item => item.Name == "Create _Derived Component"), "Game.Actors");
         Assert.Same(existing, commands[^1].Data.GetType().GetProperty("BaseComponent").GetValue(commands[^1].Data));
+        Assert.Single(componentBrowser.Menu.Items, item => item.Name == "_Edit Component...").Click(project);
+        Assert.Equal("component.edit-type", commands[^1].Id);
+        Assert.Same(existing, commands[^1].Data.GetType().GetProperty("Component").GetValue(commands[^1].Data));
 
         var context = new ComponentContextMenuHook { Project = project, Menu = new Menu() };
         initializerType.GetMethod("ComponentContextMenuOpened", BindingFlags.Instance | BindingFlags.NonPublic)

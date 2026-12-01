@@ -5,6 +5,8 @@ using TypeD.Models.Data;
 using TypeD.View.TreeNodes;
 using TypeDCore.Components;
 using TypeDCore.Models.Data.SettingContexts;
+using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
+using TypeOEngine.Typedeaf.Core.Interfaces;
 
 namespace TypeDCore.ViewModel.Dialogs.Project
 {
@@ -43,6 +45,7 @@ namespace TypeDCore.ViewModel.Dialogs.Project
         private readonly List<Component> availableBaseTypes;
         private string baseTypeText;
         private bool baseTypeConfirmed;
+        private string editingFullName;
 
         public IReadOnlyList<Component> RootTypes { get; } = new[]
         {
@@ -89,7 +92,7 @@ namespace TypeDCore.ViewModel.Dialogs.Project
         public string ResultName => string.IsNullOrEmpty(ComponentName) ? FullNamespace : $"{FullNamespace}.{ComponentName}";
         public IReadOnlyList<string> NamespaceSuggestions { get; }
         public IReadOnlyList<string> BaseTypeSuggestions => availableBaseTypes
-            .Where(component => component.RootBaseComponent.FullName == ComponentBaseType)
+            .Where(component => component.RootBaseComponent.FullName == ComponentBaseType && !IsEditingDescendant(component))
             .OrderBy(component => component.ClassName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(component => component.FullName, StringComparer.Ordinal)
             .Select(component => component.FullName).ToList();
@@ -194,15 +197,17 @@ namespace TypeDCore.ViewModel.Dialogs.Project
             else if (ParentComponent?.RootBaseComponent.FullName != ComponentBaseType ||
                 !baseTypeConfirmed || BaseTypeText != ParentComponent.ClassName)
                 ValidationError = "Select an existing base type for the chosen component type.";
+            else if (IsEditingDescendant(ParentComponent))
+                ValidationError = "A component cannot inherit from itself or one of its derived components.";
             else if (!IsIdentifier(ComponentName))
                 ValidationError = "Enter a valid C# component name that can be used as a file name.";
             else if (string.IsNullOrEmpty(ComponentNamespace) || namespaceParts.Any(part => !IsIdentifier(part)))
                 ValidationError = "Enter a valid C# namespace with valid folder names.";
-            else if (GetComponents(Project.ComponentTree.Nodes).Any(component =>
-                    string.Equals(component.FullName, ResultName, OperatingSystem.IsWindows()
-                        ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) ||
+            else if (!SameComponentName(ResultName, editingFullName) &&
+                (GetComponents(Project.ComponentTree.Nodes).Any(component =>
+                    SameComponentName(component.FullName, ResultName)) ||
                 File.Exists(Path.Combine(Project.ProjectTypeOPath, "components",
-                    FullNamespace.Replace('.', Path.DirectorySeparatorChar), ComponentName + ".component")))
+                    FullNamespace.Replace('.', Path.DirectorySeparatorChar), ComponentName + ".component"))))
                 ValidationError = $"A component named '{ResultName}' already exists.";
             else if (FindPropertyConflict(Enumerable.Empty<string>()) is string conflict)
                 ValidationError = $"A property named '{conflict}' conflicts with the component name or its base type.";
@@ -307,6 +312,7 @@ namespace TypeDCore.ViewModel.Dialogs.Project
                 return;
             var matches = availableBaseTypes.Where(component =>
                 component.RootBaseComponent.FullName == ComponentBaseType &&
+                !IsEditingDescendant(component) &&
                 (string.Equals(component.FullName, BaseTypeText, StringComparison.OrdinalIgnoreCase) ||
                  string.Equals(component.ClassName, BaseTypeText, StringComparison.OrdinalIgnoreCase))).ToList();
             if (matches.Count == 1)
@@ -314,6 +320,44 @@ namespace TypeDCore.ViewModel.Dialogs.Project
             else
                 Validate();
         }
+
+        public void InitializeForEditing(Component component)
+        {
+            editingFullName = component.FullName;
+            ComponentName = component.ClassName;
+            ComponentNamespace = component.Namespace;
+            automaticNamespace = null;
+            IconName = component.Icon;
+            ComponentUpdatable = component.HasInterface(typeof(IUpdatable));
+            ComponentDrawable = component.HasInterface(typeof(IDrawable));
+            if (!ComponentUpdatableEnabled)
+                ComponentUpdatableSet = component.Interfaces.Contains(typeof(IUpdatable));
+            if (!ComponentDrawableEnabled)
+                ComponentDrawableSet = component.Interfaces.Contains(typeof(IDrawable));
+            customProperties.Clear();
+            customProperties.AddRange(component.CustomProperties.Select(property => new CustomProperty(property)));
+            RefreshPropertyRows();
+            OnPropertyChanged(nameof(IconPreview));
+            OnPropertyChanged(nameof(IconText));
+            OnPropertyChanged(nameof(ComponentUpdatable));
+            OnPropertyChanged(nameof(ComponentDrawable));
+            OnPropertyChanged(nameof(BaseTypeSuggestions));
+            Validate();
+        }
+
+        private bool IsEditingDescendant(Component component)
+        {
+            if (editingFullName == null)
+                return false;
+            for (var current = component; current != null; current = current.BaseInheritedComponent)
+                if (SameComponentName(current.FullName, editingFullName))
+                    return true;
+            return false;
+        }
+
+        private static bool SameComponentName(string left, string right) =>
+            string.Equals(left, right, OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
         private string QualifyNamespace(string value)
         {

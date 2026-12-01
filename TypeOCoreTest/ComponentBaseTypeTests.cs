@@ -732,6 +732,23 @@ public class ComponentBaseTypeTests
                 }
 
                 var project = ComponentCreationTests.MakeProject();
+                var existingComponent = new Component
+                {
+                    Namespace = "Game.Entities",
+                    ClassName = "Actor",
+                    BaseInheritedComponent = CoreComponent.EntityComponent()
+                };
+                existingComponent.CustomProperties.Add(new CustomProperty { Name = "Health", TypeName = typeof(int).FullName, DefaultValue = 10 });
+                var editComponentDialog = (CreateComponentTypeDialog)Activator.CreateInstance(
+                    typeof(CreateComponentTypeDialog), BindingFlags.Instance | BindingFlags.NonPublic, null,
+                    new object[] { project, existingComponent, Array.Empty<Component>() }, null);
+                Assert.Equal("Edit Component", editComponentDialog.Title);
+                Assert.Equal("Actor", editComponentDialog.FindControl<TextBox>("ComponentName").Text);
+                Assert.Equal("Game.Entities", editComponentDialog.FindControl<AutoCompleteBox>("ComponentNamespace").Text);
+                Assert.True(editComponentDialog.FindControl<TextBlock>("EditWarning").IsVisible);
+                Assert.False(editComponentDialog.FindControl<CheckBox>("RememberFields").IsVisible);
+                Assert.Equal("_Save", editComponentDialog.FindControl<Button>("CreateButton").Content);
+                Assert.Single(editComponentDialog.FindControl<ListBox>("CustomProperties").ItemsSource.Cast<object>());
                 var entity2d = new Component
                 {
                     Namespace = "Engine", ClassName = "Entity2d", BaseInheritedComponent = CoreComponent.EntityComponent()

@@ -4,7 +4,7 @@
         x:Class="TypeDCore.View.Dialogs.Project.CreateComponentTypeDialog"
         Title="Create Component" Width="560" Height="720" MinWidth="320" MinHeight="280">
     <Grid RowDefinitions="Auto,*,Auto" Margin="25" RowSpacing="12">
-        <TextBlock Text="Create Component" FontSize="26"/>
+        <TextBlock Name="DialogHeading" Text="Create Component" FontSize="26"/>
         <ScrollViewer Name="ComponentFields" Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Spacing="6" Margin="0,0,24,0">
                 <Label Content="_Type:" Target="{Binding ElementName=RootType}"/>
@@ -68,6 +68,8 @@
                     <Button Name="RemoveCustomProperty" Content="_Remove" Click="RemoveProperty_Click" IsEnabled="{Binding CanEditProperty}"/>
                 </WrapPanel>
                 <TextBlock Text="{Binding ValidationError}" Foreground="OrangeRed" TextWrapping="Wrap"/>
+                <TextBlock Name="EditWarning" IsVisible="False" TextWrapping="Wrap" Opacity="0.75"
+                           Text="Only the component definition is changed. Regenerate code later and fix user code and dependent components manually."/>
             </StackPanel>
         </ScrollViewer>
         <Grid Name="CreationFooter" Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">

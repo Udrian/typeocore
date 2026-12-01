@@ -59,7 +59,7 @@ namespace TypeDCore
         CreateSceneTypeCommand CreateSceneTypeCommand { get; set; }
         CreateDrawableTypeCommand CreateDrawableTypeCommand { get; set; }
         DeleteComponentTypeCommand DeleteComponentTypeCommand { get; set; }
-        RenameComponentTypeCommand RenameComponentTypeCommand { get; set; }
+        EditComponentTypeCommand EditComponentTypeCommand { get; set; }
         ChangeComponentIconCommand ChangeComponentIconCommand { get; set; }
         SetStartSceneCommand SetStartSceneCommand { get; set; }
         AddNodeCommand AddNodeCommand { get; set; }
@@ -128,7 +128,7 @@ namespace TypeDCore
             CreateSceneTypeCommand = new CreateSceneTypeCommand(project, Resources);
             CreateDrawableTypeCommand = new CreateDrawableTypeCommand(project, Resources);
             DeleteComponentTypeCommand = new DeleteComponentTypeCommand(Resources);
-            RenameComponentTypeCommand = new RenameComponentTypeCommand(Resources);
+            EditComponentTypeCommand = new EditComponentTypeCommand(Resources);
             ChangeComponentIconCommand = new ChangeComponentIconCommand(Resources);
             SetStartSceneCommand = new SetStartSceneCommand(Resources);
             AddNodeCommand = new AddNodeCommand(Resources);
@@ -189,7 +189,7 @@ namespace TypeDCore
             CreateSceneTypeCommand.Dispose();
             CreateDrawableTypeCommand.Dispose();
             DeleteComponentTypeCommand.Dispose();
-            RenameComponentTypeCommand.Dispose();
+            EditComponentTypeCommand.Dispose();
             ChangeComponentIconCommand.Dispose();
             SetStartSceneCommand.Dispose();
             AddNodeCommand.Dispose();
@@ -543,11 +543,11 @@ namespace TypeDCore
                     hook.Menu.Items.Add(
                         new MenuItem()
                         {
-                            Name = "_Rename Component",
+                            Name = "_Edit Component...",
                             ClickParameter = "LoadedProject",
                             Click = (param) =>
                             {
-                                EditorCommandRegistry.Execute("component.rename-type", new ComponentCommandData() { Component = component, Project = param as Project });
+                                EditorCommandRegistry.Execute("component.edit-type", new ComponentCommandData() { Component = component, Project = param as Project });
                             }
                         }
                     );

@@ -45,6 +45,17 @@ namespace TypeDCore.View.Dialogs.Project
                 moduleTypes, settings);
         }
 
+        internal CreateComponentTypeDialog(TypeD.Models.Data.Project project, Component component, IEnumerable<Component> moduleTypes)
+            : this(project, component.Namespace, component.BaseInheritedComponent, moduleTypes, new ComponentCreationSettingContext())
+        {
+            ViewModel.InitializeForEditing(component);
+            Title = "Edit Component";
+            this.FindControl<TextBlock>("DialogHeading").Text = "Edit Component";
+            this.FindControl<TextBlock>("EditWarning").IsVisible = true;
+            this.FindControl<CheckBox>("RememberFields").IsVisible = false;
+            this.FindControl<Button>("CreateButton").Content = "_Save";
+        }
+
         private void Create_Click(object sender, RoutedEventArgs e)
         {
             ViewModel.CommitBaseTypeText();
