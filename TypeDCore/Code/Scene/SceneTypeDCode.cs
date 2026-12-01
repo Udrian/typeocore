@@ -60,7 +60,7 @@ namespace TypeDCore.Code.Scene
                 {
                     Writer.AddLine("Canvas?.Clear(ClearColor);");
                     Writer.AddLine("DrawAllStacks(Canvas);");
-                    Writer.AddLine("InternalDraw();");
+                    Writer.AddLine("InternalDraw(Canvas);");
                     Writer.AddLine("Canvas?.Present();");
                 }
                 else
