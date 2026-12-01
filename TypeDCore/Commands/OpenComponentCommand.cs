@@ -38,7 +38,7 @@ namespace TypeDCore.Commands
         {
             if(parameter.Component == null)
             {
-                parameter.Component = await ResourceModel.Get<IEditorDialogModel>().SelectComponentAsync(parameter.Project);
+                parameter.Component = await ResourceModel.Get<IEditorDialogModel>().SelectComponentAsync(parameter.Project, excludeAbstract: true);
             }
 
             if (parameter.Component == null) return;

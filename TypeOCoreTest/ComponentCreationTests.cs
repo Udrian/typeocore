@@ -826,6 +826,58 @@ public class ComponentCreationTests
         Assert.Same(entity, executedData.GetType().GetProperty("Node").GetValue(executedData));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OpenComponentCommand_ExcludesAbstractTypesFromPicker(bool selectComponent)
+    {
+        var project = MakeProject();
+        var component = CoreComponent.EntityComponent();
+        object[] dialogArguments = null;
+        Component opened = null;
+        var dialog = DispatchProxy.Create<IEditorDialogModel, CallbackProxy>();
+        ((CallbackProxy)dialog).Callback = (_, args) =>
+        {
+            dialogArguments = args;
+            return Task.FromResult(selectComponent ? component : null);
+        };
+        var components = DispatchProxy.Create<IComponentModel, CallbackProxy>();
+        ((CallbackProxy)components).Callback = (_, args) => { opened = (Component)args[1]; return null; };
+        var panels = DispatchProxy.Create<IPanelModel, CallbackProxy>();
+        ((CallbackProxy)panels).Callback = (method, _) =>
+            method.Name == nameof(IPanelModel.GetPanels) ? new List<Panel>() : null;
+        var registry = DispatchProxy.Create<IEditorCommandRegistry, CallbackProxy>();
+        ((CallbackProxy)registry).Callback = (_, _) => null;
+        var resources = DispatchProxy.Create<IResourceModel, CallbackProxy>();
+        ((CallbackProxy)resources).Callback = (method, _) =>
+        {
+            var service = method.GetGenericArguments()[0];
+            if (service == typeof(IEditorDialogModel)) return dialog;
+            if (service == typeof(IComponentModel)) return components;
+            if (service == typeof(IPanelModel)) return panels;
+            if (service == typeof(IEditorCommandRegistry)) return registry;
+            throw new InvalidOperationException(service.Name);
+        };
+        var resourceProperty = typeof(ViewModelBase).GetProperty(nameof(ViewModelBase.ResourceModel));
+        var previousResources = resourceProperty.GetValue(null);
+        resourceProperty.SetValue(null, resources);
+        try
+        {
+            var commandType = typeof(CoreComponent).Assembly.GetType("TypeDCore.Commands.OpenComponentCommand", true);
+            var command = (CustomCommand)Activator.CreateInstance(commandType, new object[] { project, resources });
+            command.Execute(new OpenComponentCommandData { Project = project });
+
+            Assert.NotNull(dialogArguments);
+            Assert.Same(project, dialogArguments[0]);
+            Assert.Equal(true, dialogArguments[3]);
+            Assert.Same(selectComponent ? component : null, opened);
+        }
+        finally
+        {
+            resourceProperty.SetValue(null, previousResources);
+        }
+    }
+
     [Fact]
     public void AddChildCommand_UsesExplicitTargetInsteadOfUnrelatedSelection()
     {
