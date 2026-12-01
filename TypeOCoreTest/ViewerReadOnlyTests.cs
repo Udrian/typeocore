@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.Loader;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -17,6 +18,107 @@ namespace TypeOCoreTest;
 [Collection("EditorStaticResources")]
 public class ViewerReadOnlyTests
 {
+    [Fact]
+    public void ReopeningPanelReplacesViewerAndTracksCurrentComponent()
+    {
+        if (Application.Current == null)
+            AppBuilder.Configure<Application>().UsePlatformDetect().SetupWithoutStarting();
+
+        var project = ComponentCreationTests.MakeProject();
+        var hooks = (IHookModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.HookModel", true));
+        var viewers = new List<TestViewer>();
+        Component selected = null;
+        var selection = Proxy<INodeSelectionModel>((method, _) => method.Name switch
+        {
+            "get_Project" => project,
+            "get_OpenedComponent" => selected,
+            _ => null
+        });
+        var panels = Proxy<IPanelModel>((method, _) =>
+        {
+            if (method.Name != nameof(IPanelModel.CreateViewer)) return null;
+            var viewer = new TestViewer(true);
+            viewers.Add(viewer);
+            return viewer;
+        });
+        var settings = Proxy<ISettingModel>((method, _) =>
+            method.GetGenericArguments()[0] == typeof(ViewerSettingContext) ? new ViewerSettingContext() : new MainWindowSettingContext());
+        var commands = Proxy<IEditorCommandRegistry>((_, _) => Array.Empty<EditorCommand>());
+        var notify = Proxy<IUINotifyModel>((_, _) => null);
+        var resources = Proxy<IResourceModel>((method, _) =>
+        {
+            var service = method.GetGenericArguments()[0];
+            if (service == typeof(IHookModel)) return hooks;
+            if (service == typeof(IPanelModel)) return panels;
+            if (service == typeof(ISettingModel)) return settings;
+            if (service == typeof(IEditorCommandRegistry)) return commands;
+            if (service == typeof(INodeSelectionModel)) return selection;
+            if (service == typeof(IUINotifyModel)) return notify;
+            return null;
+        });
+        var resourceProperty = typeof(ViewModelBase).GetProperty(nameof(ViewModelBase.ResourceModel));
+        var previousResources = resourceProperty.GetValue(null);
+        resourceProperty.SetValue(null, resources);
+        var oldContext = new AssemblyLoadContext("old-viewer-" + Guid.NewGuid(), isCollectible: true);
+        try
+        {
+            var panel = new ViewerPanel(project);
+            var viewModel = panel.DataContext;
+            var load = viewModel.GetType().GetMethod("Load");
+            var unload = viewModel.GetType().GetMethod("Unload");
+            var host = panel.FindControl<Grid>("ViewerHost");
+            load.Invoke(viewModel, null);
+            selected = new Component { ClassName = "First" };
+            hooks.Shoot(new ComponentFocusHook { Project = project, Component = selected, Root = true });
+            Assert.Same(selected, viewers[0].Component);
+            var oldAssembly = oldContext.LoadFromAssemblyPath(typeof(ViewerUnloadedHook).Assembly.Location);
+            var oldHookType = oldAssembly.GetType(typeof(ViewerUnloadedHook).FullName, true);
+            var oldHook = oldHookType.GetConstructor(Type.EmptyTypes).Invoke(null);
+            oldHookType.GetProperty(nameof(ViewerUnloadedHook.Project)).SetValue(oldHook, project);
+            var delivered = 0;
+            hooks.AddHook<ViewerUnloadedHook>(hook => { if (hook.Project == project) delivered++; });
+            viewers[0].RenderFrame = () => hooks.Shoot("TypeDCore.Models.Data.Hooks.ViewerUnloaded", oldHook);
+            Assert.Throws<NullReferenceException>(() => viewers[0].RenderFrame());
+            viewers[0].Camera.Set(13, 25, 2);
+            hooks.Shoot(new BuildStatusChangedHook { Project = project, IsBuilding = true });
+
+            unload.Invoke(viewModel, null);
+            Assert.DoesNotContain(viewers[0], host.Children);
+            hooks.Shoot(new BuildStatusChangedHook { Project = project, IsComplete = true, Succeeded = true });
+            selected = new Component { ClassName = "Second", ReadOnly = true };
+            load.Invoke(viewModel, null);
+            Assert.Equal(2, viewers.Count);
+            Assert.Same(selected, viewers[1].Component);
+            Assert.Equal(0, viewers[1].Camera.X);
+            Assert.Equal(0, viewers[1].Camera.Y);
+            Assert.Equal(1, viewers[1].Camera.Zoom);
+            Assert.Single(host.Children.OfType<TestViewer>());
+            viewers[1].RenderFrame = () => hooks.Shoot(new ViewerUnloadedHook { Project = project });
+            foreach (var activeViewer in host.Children.OfType<TestViewer>())
+                activeViewer.RenderFrame();
+            Assert.Equal(1, delivered);
+            var status = (Border)viewModel.GetType().GetProperty("ReadOnlyStatus", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(viewModel);
+            Assert.True(status.IsVisible);
+
+            selected = new Component { ClassName = "Third" };
+            hooks.Shoot(new ComponentFocusHook { Project = project, Component = selected, Root = true });
+            Assert.Same(selected, viewers[1].Component);
+            Assert.False(status.IsVisible);
+            unload.Invoke(viewModel, null);
+            Assert.Empty(host.Children.OfType<TestViewer>());
+            selected = null;
+            load.Invoke(viewModel, null);
+            Assert.Null(viewers[2].Component);
+            Assert.False(status.IsVisible);
+            unload.Invoke(viewModel, null);
+        }
+        finally
+        {
+            oldContext.Unload();
+            resourceProperty.SetValue(null, previousResources);
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -131,6 +233,7 @@ public class ViewerReadOnlyTests
         public Project Project { get; set; }
         public Component Component { get; private set; }
         public ViewerCamera Camera { get; }
+        public Action RenderFrame { get; set; }
         public void Init() { }
         public void Load(Component component) => Component = component;
         public void Unload() => Component = null;

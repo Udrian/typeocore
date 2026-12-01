@@ -24,6 +24,7 @@ namespace TypeDCore.ViewModel.Panels
         IEditorCommandRegistry EditorCommandRegistry { get; set; }
         IViewerCameraModel ViewerCameraModel { get; set; }
         ISimulationModel SimulationModel { get; set; }
+        INodeSelectionModel NodeSelectionModel { get; set; }
 
         // Data
         ViewerPanel ViewerPanel { get; set; }
@@ -46,6 +47,8 @@ namespace TypeDCore.ViewModel.Panels
         Component DisplayedComponent { get; set; }
         IPropertyEditorModel PropertyEditorModel { get; set; }
         ViewerCamera AttachedCamera { get; set; }
+        bool HooksAttached { get; set; }
+        bool Reopening { get; set; }
 
         // Constructors
         public ViewerViewModel(Project project, ViewerPanel viewerPanel) : base(viewerPanel)
@@ -59,6 +62,16 @@ namespace TypeDCore.ViewModel.Panels
             EditorCommandRegistry = ResourceModel.Get<IEditorCommandRegistry>();
             ViewerCameraModel = ResourceModel.Get<IViewerCameraModel>();
             SimulationModel = ResourceModel.Get<ISimulationModel>();
+            NodeSelectionModel = ResourceModel.Get<INodeSelectionModel>();
+            PropertyEditorModel = ResourceModel.Get<IPropertyEditorModel>();
+            AttachHooks();
+        }
+
+        void AttachHooks()
+        {
+            if (HooksAttached)
+                return;
+            HooksAttached = true;
             if (SimulationModel != null)
                 SimulationModel.ResetRequested += SimulationResetRequested;
 
@@ -69,11 +82,14 @@ namespace TypeDCore.ViewModel.Panels
             HookModel.AddHook<ViewerContextMenuRequestedHook>(ContextMenuRequested);
             HookModel.AddHook<GameStopHook>(GameStop);
             HookModel.AddHook<GameStartHook>(GameStart);
-            PropertyEditorModel = ResourceModel.Get<IPropertyEditorModel>();
-            HookModel.AddHook<PropertyEditorOpenedHook>(_ => UpdateEditStatus());
-            HookModel.AddHook<PropertyEditorClosedHook>(_ => UpdateEditStatus());
-            HookModel.AddHook<ViewerEditOutlineChangedHook>(_ => UpdateEditStatus());
+            HookModel.AddHook<PropertyEditorOpenedHook>(PropertyEditorOpened);
+            HookModel.AddHook<PropertyEditorClosedHook>(PropertyEditorClosed);
+            HookModel.AddHook<ViewerEditOutlineChangedHook>(EditOutlineChanged);
         }
+
+        void PropertyEditorOpened(PropertyEditorOpenedHook hook) => UpdateEditStatus();
+        void PropertyEditorClosed(PropertyEditorClosedHook hook) => UpdateEditStatus();
+        void EditOutlineChanged(ViewerEditOutlineChangedHook hook) => UpdateEditStatus();
 
         // Functions
         void ContextMenuRequested(ViewerContextMenuRequestedHook hook)
@@ -107,6 +123,7 @@ namespace TypeDCore.ViewModel.Panels
 
         public void Load()
         {
+            AttachHooks();
             if (Viewer == null)
             {
                 IsGameStopped = false;
@@ -124,6 +141,24 @@ namespace TypeDCore.ViewModel.Panels
                 UpdateEditStatus();
                 if (DropHandler == null)
                     AttachDrop(viewerControl);
+
+                if (Reopening)
+                {
+                    var component = NodeSelectionModel == null
+                        ? ComponentToReload
+                        : NodeSelectionModel.Project == Project ? NodeSelectionModel.OpenedComponent : null;
+                    Reopening = false;
+                    ComponentToReload = null;
+                    DisplayedComponent = component;
+                    if (component != null && !component.Removed)
+                    {
+                        if (CameraComponent != component.FullName)
+                            Viewer.Camera?.Reset();
+                        CameraComponent = component.FullName;
+                        Viewer.Load(component);
+                    }
+                    UpdateEditStatus();
+                }
             }
         }
 
@@ -312,22 +347,25 @@ namespace TypeDCore.ViewModel.Panels
 
         public void Unload()
         {
-            HookModel.RemoveHook<OpenComponentHook>(ComponentOpened);
-            HookModel.RemoveHook<CloseComponentHook>(ComponentClosed);
-            HookModel.RemoveHook<ComponentFocusHook>(ComponentFocus);
-            HookModel.RemoveHook<BuildStatusChangedHook>(BuildStatusChanged);
-            HookModel.RemoveHook<ViewerContextMenuRequestedHook>(ContextMenuRequested);
-            HookModel.RemoveHook<GameStopHook>(GameStop);
-            HookModel.RemoveHook<GameStartHook>(GameStart);
-            if (SimulationModel != null)
-                SimulationModel.ResetRequested -= SimulationResetRequested;
-
-            DetachCamera();
-            if (Viewer != null)
+            if (HooksAttached)
             {
-                Viewer.Unload();
-                Viewer = null;
+                HookModel.RemoveHook<OpenComponentHook>(ComponentOpened);
+                HookModel.RemoveHook<CloseComponentHook>(ComponentClosed);
+                HookModel.RemoveHook<ComponentFocusHook>(ComponentFocus);
+                HookModel.RemoveHook<BuildStatusChangedHook>(BuildStatusChanged);
+                HookModel.RemoveHook<ViewerContextMenuRequestedHook>(ContextMenuRequested);
+                HookModel.RemoveHook<GameStopHook>(GameStop);
+                HookModel.RemoveHook<GameStartHook>(GameStart);
+                HookModel.RemoveHook<PropertyEditorOpenedHook>(PropertyEditorOpened);
+                HookModel.RemoveHook<PropertyEditorClosedHook>(PropertyEditorClosed);
+                HookModel.RemoveHook<ViewerEditOutlineChangedHook>(EditOutlineChanged);
+                if (SimulationModel != null)
+                    SimulationModel.ResetRequested -= SimulationResetRequested;
+                HooksAttached = false;
             }
+            RemoveViewer();
+            Reopening = true;
+            IsBuildInProgress = false;
             DisplayedComponent = null;
             UpdateEditStatus();
         }
@@ -350,7 +388,7 @@ namespace TypeDCore.ViewModel.Panels
             if (Viewer == null)
                 return;
 
-            if (Viewer.Component is Component component)
+            if ((DisplayedComponent ?? Viewer.Component) is Component component)
                 ComponentToReload = component;
             if (Viewer.Camera is ViewerCamera camera)
                 CameraToRestore = (camera.X, camera.Y, camera.Zoom);
