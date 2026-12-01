@@ -63,18 +63,17 @@ namespace TypeDCore.View.Dialogs.Project
         private readonly List<PreviewRow> Rows = new();
 
         internal PropertyChangePreviewDialog(EditCustomPropertyPlan plan, IPropertyDefinition definition,
-            IEnumerable<string> files, bool typeChanged, bool accessChanged, bool removed)
+            bool typeChanged, bool accessChanged, bool removed)
         {
             InitializeComponent();
-            message.Text = "Apply these property changes? Save affected files in other editors first. " +
-                "Source changes are written immediately; component changes are saved with the project." +
-                " References outside the loaded C# project may need manual updates." +
+            message.Text = "Apply these property changes? Component data and generated TypeO code are saved with the project. " +
+                "User-authored C# code is not changed; update any affected references manually." +
                 (accessChanged ? " Non-public properties are removed from the property panel and their saved overrides are removed." : "");
             var entries = plan.PreviewEntries.Select(entry => new PreviewEntry
             {
                 Component = entry.Component, Property = entry.Property, Value = entry.Value
             });
-            Populate(plan.AffectedRoots, entries, files, removed, definition, typeChanged);
+            Populate(plan.AffectedRoots, entries, Array.Empty<string>(), removed, definition, typeChanged);
         }
 
         internal PropertyChangePreviewDialog(string propertyName, RemoveCustomPropertyPlan plan, IEnumerable<string> files)

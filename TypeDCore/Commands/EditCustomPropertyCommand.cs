@@ -77,25 +77,8 @@ namespace TypeDCore.Commands
                 var updated = dialog.ViewModel.Build();
                 var newType = dialog.ViewModel.SelectedType.Type;
                 var plan = new EditCustomPropertyPlan(roots, declaringName, original, updated, newType);
-                PropertyCodeRename rename = null;
-                if (original.Name != updated.Name)
-                {
-                    var progress = new PropertyReferenceScanDialog();
-                    var closed = progress.ShowDialog(ViewModelBase.MainWindow);
-                    try
-                    {
-                        rename = await Task.Run(() => PropertyCodeRename.CreateAsync(parameter.Project, declaringName, original.Name, updated.Name));
-                    }
-                    finally
-                    {
-                        progress.Complete();
-                        await closed;
-                    }
-                }
-                var files = rename?.Paths.Select(path => Path.GetRelativePath(parameter.Project.Location, path))
-                    ?? Enumerable.Empty<string>();
                 var preview = new PropertyChangePreviewDialog(plan,
-                    definitions.FirstOrDefault(definition => definition.Type == newType), files,
+                    definitions.FirstOrDefault(definition => definition.Type == newType),
                     original.TypeName != updated.TypeName, original.Access != updated.Access,
                     updated.Access != CustomPropertyAccess.Public);
                 if (!await preview.ShowDialog<bool>(ViewModelBase.MainWindow))
@@ -116,50 +99,30 @@ namespace TypeDCore.Commands
 
                 void Apply()
                 {
-                    rename?.Apply();
-                    var applied = false;
+                    plan.Apply();
                     try
                     {
-                        plan.Apply();
-                        applied = true;
                         Persist();
                     }
                     catch
                     {
-                        try
-                        {
-                            if (applied)
-                            {
-                                plan.Undo();
-                                Persist();
-                            }
-                        }
-                        finally { rename?.Undo(); }
+                        plan.Undo();
+                        Persist();
                         throw;
                     }
                 }
 
                 void Undo()
                 {
-                    rename?.Undo();
-                    var undone = false;
+                    plan.Undo();
                     try
                     {
-                        plan.Undo();
-                        undone = true;
                         Persist();
                     }
                     catch
                     {
-                        try
-                        {
-                            if (undone)
-                            {
-                                plan.Apply();
-                                Persist();
-                            }
-                        }
-                        finally { rename?.Apply(); }
+                        plan.Apply();
+                        Persist();
                         throw;
                     }
                 }
@@ -168,7 +131,7 @@ namespace TypeDCore.Commands
                 History.Record("Edit property", $"Edited {declaringName}.{oldName}.", Undo, Apply);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
-                or JsonException or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception
+                or JsonException or InvalidOperationException or ArgumentException
                 || exception.GetType() == typeof(Exception))
             {
                 LogModel.Log($"Could not edit custom property: {exception}");

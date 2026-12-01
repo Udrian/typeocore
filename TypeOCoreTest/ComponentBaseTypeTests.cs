@@ -384,88 +384,6 @@ public class ComponentBaseTypeTests
     }
 
     [Fact]
-    public async Task EditCustomProperty_RenamesOnlyBoundReferencesAndSupportsUndo()
-    {
-        var directory = Path.Combine(Path.GetTempPath(), $"TypeOEditProperty-{Guid.NewGuid():N}");
-        var sourceDirectory = Path.Combine(directory, "Game");
-        var generatedDirectory = Path.Combine(directory, "TypeO", "code");
-        Directory.CreateDirectory(sourceDirectory);
-        Directory.CreateDirectory(generatedDirectory);
-        try
-        {
-            var projectFile = Path.Combine(sourceDirectory, "Game.csproj");
-            File.WriteAllText(projectFile, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><Compile Include=\"..\\TypeO\\code\\*.cs\" /></ItemGroup></Project>");
-            var generated = Path.Combine(generatedDirectory, "Actor.typed.cs");
-            File.WriteAllText(generated, "namespace Game; public partial class Actor { public int Health { get; set; } }");
-            var source = Path.Combine(sourceDirectory, "Actor.cs");
-            const string original = "namespace Game; public partial class Actor { public int Get(Other other) => Health + other.Health; public string Text = \"Health\"; } public class Other { public int Health { get; set; } }";
-            File.WriteAllText(source, original);
-            var start = new System.Diagnostics.ProcessStartInfo("dotnet")
-            {
-                WorkingDirectory = sourceDirectory,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false
-            };
-            start.ArgumentList.Add("restore");
-            start.ArgumentList.Add(projectFile);
-            using var process = System.Diagnostics.Process.Start(start);
-            var output = await process.StandardOutput.ReadToEndAsync();
-            var errors = await process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync();
-            Assert.True(process.ExitCode == 0, output + errors);
-
-            var project = (Project)RuntimeHelpers.GetUninitializedObject(typeof(Project));
-            typeof(Project).GetProperty("Location").SetValue(project, directory);
-            typeof(Project).GetProperty("ProjectName").SetValue(project, "Game");
-            var modulePath = typeof(CoreComponent).Assembly.Location;
-            var loader = new MemoryCompilerLoadContext(Path.GetDirectoryName(modulePath));
-            using var moduleStream = File.OpenRead(modulePath);
-            var module = loader.LoadFromStream(moduleStream);
-            var type = module.GetType("TypeDCore.Commands.PropertyCodeRename", throwOnError: true);
-            var task = (Task)type.GetMethod("CreateAsync").Invoke(null, new object[] { project, "Game.Actor", "Health", "HitPoints" });
-            await task;
-            var rename = task.GetType().GetProperty("Result").GetValue(task);
-            type.GetMethod("Apply").Invoke(rename, null);
-            Assert.Contains("=> HitPoints + other.Health", File.ReadAllText(source));
-            Assert.Contains("\"Health\"", File.ReadAllText(source));
-            Assert.Contains("int Health", File.ReadAllText(generated));
-            var renamedSource = File.ReadAllText(source);
-            File.AppendAllText(source, " // edited externally");
-            Assert.IsType<IOException>(Assert.Throws<TargetInvocationException>(() => type.GetMethod("Undo").Invoke(rename, null)).InnerException);
-            Assert.EndsWith("// edited externally", File.ReadAllText(source));
-            File.WriteAllText(source, renamedSource);
-            type.GetMethod("Undo").Invoke(rename, null);
-            Assert.Equal(original, File.ReadAllText(source));
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-    }
-
-    private sealed class MemoryCompilerLoadContext : System.Runtime.Loader.AssemblyLoadContext
-    {
-        private readonly string Folder;
-        public MemoryCompilerLoadContext(string folder) => Folder = folder;
-
-        protected override Assembly Load(AssemblyName name)
-        {
-            if (name.Name.StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal)
-                || name.Name.StartsWith("System.Composition", StringComparison.Ordinal))
-            {
-                var path = Path.Combine(Folder, name.Name + ".dll");
-                if (File.Exists(path))
-                {
-                    using var stream = File.OpenRead(path);
-                    return LoadFromStream(stream);
-                }
-            }
-            return null;
-        }
-    }
-
-    [Fact]
     public void RemoveCustomProperty_OnlyOffersActionForOwnEditableCustomProperties()
     {
         var component = new Component { Namespace = "Game", ClassName = "Actor" };
@@ -610,10 +528,6 @@ public class ComponentBaseTypeTests
     {
         AppBuilder.Configure<Application>().UsePlatformDetect().SetupWithoutStarting();
         VerifyCustomPropertyDialogLayout();
-        var progressType = typeof(CoreComponent).Assembly.GetType("TypeDCore.View.Dialogs.Project.PropertyReferenceScanDialog", throwOnError: true);
-        var progress = (Window)Activator.CreateInstance(progressType);
-        Assert.True(progress.FindControl<ProgressBar>("scanProgress").IsIndeterminate);
-        Assert.Contains("Scanning the project for property references", progress.FindControl<TextBlock>("scanMessage").Text);
         Assert.NotNull(new Vec2PropertyDefinition().CreateTemplate());
         Assert.NotNull(new Vec2iPropertyDefinition().CreateTemplate());
         Assert.NotNull(new ColorPropertyDefinition().CreateTemplate());
@@ -696,11 +610,12 @@ public class ComponentBaseTypeTests
         var planType = typeof(CoreComponent).Assembly.GetType("TypeDCore.Commands.EditCustomPropertyPlan", throwOnError: true);
         var plan = Activator.CreateInstance(planType, new object[] { roots, owner.FullName, original, replacement, typeof(int) });
         var edit = (Window)Activator.CreateInstance(dialogType, BindingFlags.Instance | BindingFlags.NonPublic, null,
-            new object[] { plan, new TestIntDefinition(), Array.Empty<string>(), true, false, false }, null);
+            new object[] { plan, new TestIntDefinition(), true, false, false }, null);
         var editGroups = edit.FindControl<ItemsControl>("componentGroups").ItemsSource.Cast<object>().ToList();
         Assert.DoesNotContain(editGroups, group => (string)group.GetType().GetProperty("Name").GetValue(group) == "Game.Game");
         Assert.Equal(new[] { "Game.Scene", "Game.Enemy" },
             editGroups.Select(group => (string)group.GetType().GetProperty("Name").GetValue(group)));
+        Assert.Contains("User-authored C# code is not changed", edit.FindControl<TextBlock>("message").Text);
         var editDerivedRows = ((System.Collections.IEnumerable)editGroups[1].GetType().GetProperty("Rows").GetValue(editGroups[1])).Cast<object>().ToList();
         var valueRow = Assert.Single(editDerivedRows);
         Assert.DoesNotContain("could not be converted", edit.FindControl<TextBlock>("message").Text);
@@ -728,7 +643,7 @@ public class ComponentBaseTypeTests
 
         var ownerOnlyPlan = Activator.CreateInstance(planType, new object[] { new[] { owner }, owner.FullName, original, replacement, typeof(int) });
         var ownerOnlyEdit = (Window)Activator.CreateInstance(dialogType, BindingFlags.Instance | BindingFlags.NonPublic, null,
-            new object[] { ownerOnlyPlan, new TestIntDefinition(), Array.Empty<string>(), true, false, false }, null);
+            new object[] { ownerOnlyPlan, new TestIntDefinition(), true, false, false }, null);
         Assert.Empty(ownerOnlyEdit.FindControl<ItemsControl>("componentGroups").ItemsSource.Cast<object>());
         Assert.True(ownerOnlyEdit.FindControl<TextBlock>("noComponentReferences").IsVisible);
         planType.GetMethod("Apply").Invoke(ownerOnlyPlan, null);

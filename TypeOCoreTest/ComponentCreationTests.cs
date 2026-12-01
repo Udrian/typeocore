@@ -78,6 +78,42 @@ public class ComponentCreationTests
     }
 
     [Fact]
+    public void EditCustomProperty_RenameAppearsInGeneratedTypeDCode()
+    {
+        var owner = new Component
+        {
+            Namespace = "Game",
+            ClassName = "Actor",
+            BaseInheritedComponent = CoreComponent.EntityComponent()
+        };
+        var original = new CustomProperty
+        {
+            Name = "Health",
+            TypeName = typeof(int).FullName,
+            DefaultValue = 100
+        };
+        owner.CustomProperties.Add(original);
+        owner.Properties.Add(new Property
+        {
+            Name = original.Name,
+            Type = typeof(int),
+            Value = original.DefaultValue,
+            DeclaringTypeName = owner.FullName
+        });
+        var replacement = new CustomProperty(original) { Name = "HitPoints" };
+        var planType = typeof(CoreComponent).Assembly.GetType("TypeDCore.Commands.EditCustomPropertyPlan", true);
+        var plan = Activator.CreateInstance(planType,
+            new object[] { new[] { owner }, owner.FullName, original, replacement, typeof(int) });
+
+        planType.GetMethod("Apply").Invoke(plan, null);
+        var generated = new TestEntityCode(owner).GenerateForTest().Generated;
+
+        Assert.Equal("HitPoints", Assert.Single(owner.CustomProperties).Name);
+        Assert.Contains("int HitPoints", generated);
+        Assert.DoesNotContain("int Health", generated);
+    }
+
+    [Fact]
     public async Task Creation_PassesTypedDraftsToHookAndRecreatesThemOnRedo()
     {
         var root = CoreComponent.EntityComponent();
