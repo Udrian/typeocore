@@ -1,4 +1,5 @@
 using TypeOEngine.Typedeaf.Core;
+using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Engine;
 
 namespace TypeOCoreTest;
@@ -62,7 +63,12 @@ public class SceneManagerTests
         public PrecreatedScene Scene { get; private set; }
         public Scene FirstActivation { get; private set; }
         public Scene SecondActivation { get; private set; }
+        public Scene RecreatedScene { get; private set; }
         public bool InitializedBeforeActivation { get; private set; }
+        public bool InactiveBeforeActivation { get; private set; }
+        public Scene CurrentDuringSecondCreation { get; private set; }
+        public bool SecondInitializedBeforeActivation { get; private set; }
+        public int EnterCountBeforeActivation { get; private set; }
 
         protected override void Initialize()
         {
@@ -70,8 +76,14 @@ public class SceneManagerTests
             Scene = UseTypeOverload
                 ? (PrecreatedScene)Scenes.CreateScene(typeof(PrecreatedScene))
                 : Scenes.CreateScene<PrecreatedScene>();
-            Scene.ConfiguredValue = 42;
             InitializedBeforeActivation = Scene.Initialized;
+            InactiveBeforeActivation = Scenes.CurrentScene == null;
+            EnterCountBeforeActivation = Scene.ReadyOnEnterCount;
+            Scene.ConfiguredValue = 42;
+            Scene.ClearColor = Color.SkyBlue;
+            RecreatedScene = UseTypeOverload
+                ? Scenes.CreateScene<PrecreatedScene>()
+                : Scenes.CreateScene(typeof(PrecreatedScene));
             FirstActivation = UseTypeOverload
                 ? Scenes.SetScene(typeof(PrecreatedScene))
                 : Scenes.SetScene<PrecreatedScene>();
@@ -82,6 +94,9 @@ public class SceneManagerTests
         public override void Update(double dt)
         {
             Scenes.Update(dt);
+            var second = Scenes.CreateScene<SecondScene>();
+            CurrentDuringSecondCreation = Scenes.CurrentScene;
+            SecondInitializedBeforeActivation = second.Initialized;
             Scenes.SetScene<SecondScene>();
             SecondActivation = UseTypeOverload
                 ? Scenes.SetScene<PrecreatedScene>()
@@ -99,11 +114,15 @@ public class SceneManagerTests
         public int InitializeCount { get; private set; }
         public int UpdateCount { get; private set; }
         public int ReadyOnEnterCount { get; private set; }
+        public List<int> ValuesOnEnter { get; } = new();
+        public List<Color> ColorsOnEnter { get; } = new();
 
         protected override void Initialize()
         {
             base.Initialize();
             InitializeCount++;
+            ConfiguredValue = 7;
+            ClearColor = Color.Black;
             ValueAtInitialization = ConfiguredValue;
         }
 
@@ -118,15 +137,41 @@ public class SceneManagerTests
         public override void OnExit(Scene to) { }
         public override void OnEnter(Scene from)
         {
+            ValuesOnEnter.Add(ConfiguredValue);
+            ColorsOnEnter.Add(ClearColor);
             if (Initialized && Entities != null && Drawables != null && Logics != null)
                 ReadyOnEnterCount++;
         }
     }
 
+    public sealed class FailingSceneGame : Game
+    {
+        protected override void Initialize()
+        {
+            base.Initialize();
+            Assert.Throws<InvalidOperationException>(() => Scenes.CreateScene<FailingScene>());
+            Assert.Throws<InvalidOperationException>(() => Scenes.SetScene(typeof(FailingScene)));
+        }
+
+        protected override void Cleanup() => base.Cleanup();
+        public override void Update(double dt) => Exit();
+        public override void Draw() { }
+    }
+
+    public sealed class FailingScene : Scene
+    {
+        protected override void Initialize() => throw new InvalidOperationException("Scene initialization failed");
+        protected override void Cleanup() { }
+        public override void Update(double dt) { }
+        public override void Draw() { }
+        public override void OnExit(Scene to) { }
+        public override void OnEnter(Scene from) { }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void SetSceneInitializesPrecreatedSceneOnce(bool useTypeOverload)
+    public void CreateSceneInitializesOnceAndPreservesOverridesOnActivation(bool useTypeOverload)
     {
         var typeO = Assert.IsType<TypeO>(TypeO.Create<PrecreatedSceneGame>("precreated-scene-test"));
         var game = Assert.IsType<PrecreatedSceneGame>(typeO.Context.Game);
@@ -134,13 +179,30 @@ public class SceneManagerTests
 
         typeO.Start();
 
-        Assert.False(game.InitializedBeforeActivation);
+        Assert.True(game.InitializedBeforeActivation);
+        Assert.True(game.InactiveBeforeActivation);
+        Assert.Same(game.Scene, game.CurrentDuringSecondCreation);
+        Assert.True(game.SecondInitializedBeforeActivation);
+        Assert.Equal(0, game.EnterCountBeforeActivation);
+        Assert.Same(game.Scene, game.RecreatedScene);
         Assert.Same(game.Scene, game.FirstActivation);
         Assert.Same(game.Scene, game.SecondActivation);
         Assert.Equal(1, game.Scene.InitializeCount);
-        Assert.Equal(42, game.Scene.ValueAtInitialization);
+        Assert.Equal(7, game.Scene.ValueAtInitialization);
+        Assert.Equal(new[] { 42, 42 }, game.Scene.ValuesOnEnter);
+        Assert.Equal(new[] { Color.SkyBlue, Color.SkyBlue }, game.Scene.ColorsOnEnter);
         Assert.Equal(1, game.Scene.UpdateCount);
         Assert.Equal(2, game.Scene.ReadyOnEnterCount);
+    }
+
+    [Fact]
+    public void FailedSceneInitializationDoesNotLeaveSceneAvailable()
+    {
+        var typeO = Assert.IsType<TypeO>(TypeO.Create<FailingSceneGame>("failing-scene-test"));
+
+        typeO.Start();
+
+        Assert.DoesNotContain(typeO.Context.ListAllTypeOObjects(), obj => obj is FailingScene);
     }
 
     [Fact]

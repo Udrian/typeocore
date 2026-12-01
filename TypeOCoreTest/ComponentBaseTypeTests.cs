@@ -1093,6 +1093,21 @@ public class ComponentBaseTypeTests
     }
 
     [Fact]
+    public void GameCode_SetsContentPathBeforeGameAndSceneInitialization()
+    {
+        var game = Derive("MyGame", CoreComponent.GameComponent());
+        var scene = Child("Level", CoreComponent.SceneComponent(), false);
+        game.Children.Add(scene);
+
+        var output = GenerateGameCode(game, scene);
+        var baseInitialize = output.IndexOf("base.Initialize();", StringComparison.Ordinal);
+        var contentPath = output.IndexOf("ContentLoader.BasePath = System.IO.Path.Combine(System.AppContext.BaseDirectory, \"content\");", StringComparison.Ordinal);
+        Assert.True(baseInitialize >= 0 && contentPath > baseInitialize);
+        Assert.True(contentPath < output.IndexOf("InternalInitialize();", StringComparison.Ordinal));
+        Assert.True(contentPath < output.IndexOf("Scenes.CreateScene<", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void GameCode_CreatesSceneChildrenAndAppliesOnlyPropertyOverrides()
     {
         var game = Derive("MyGame", CoreComponent.GameComponent());

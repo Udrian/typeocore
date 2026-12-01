@@ -48,6 +48,7 @@ namespace TypeDCore.Code.Game
 
             AddFunction(new Function("protected override void Initialize()", () => {
                 Writer.AddLine("base.Initialize();");
+                Writer.AddLine("ContentLoader.BasePath = System.IO.Path.Combine(System.AppContext.BaseDirectory, \"content\");");
                 Writer.NewLine();
                 WindowInitializeCode();
                 TypeDInitializeCode();

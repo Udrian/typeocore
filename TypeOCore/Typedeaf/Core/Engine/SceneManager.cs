@@ -47,7 +47,8 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             //TODO: Should we cleanup Canvas as well?
         }
 
-        /// <summary>Creates and returns a scene of the specified type.</summary>
+        /// <summary>Creates, initializes, and returns a scene of the specified type, or returns the existing scene.</summary>
+        /// <remarks>Creation does not activate the scene or call <see cref="Scene.OnEnter"/>.</remarks>
         public Scene CreateScene(Type type)
         {
             if (!Scenes.ContainsKey(type))
@@ -59,7 +60,8 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             return Scenes[type];
         }
 
-        /// <summary>Creates and returns a scene of the specified type.</summary>
+        /// <summary>Creates, initializes, and returns a scene of the specified type, or returns the existing scene.</summary>
+        /// <remarks>Creation does not activate the scene or call <see cref="Scene.OnEnter"/>.</remarks>
         public S CreateScene<S>() where S : Scene, new()
         {
             if(!Scenes.ContainsKey(typeof(S)))
@@ -87,6 +89,17 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             scene.Window = Window;
             scene.Canvas = Canvas;
             scene.ContentLoader = ContentLoader;
+            try
+            {
+                Context.InitializeObject(scene);
+            }
+            catch
+            {
+                Scenes.Remove(scene.GetType());
+                if (Context.ListAllTypeOObjects().Contains(scene))
+                    Context.DestroyObject(scene);
+                throw;
+            }
         }
 
         /// <summary>
@@ -104,7 +117,7 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             Scenes.Clear();
         }
 
-        /// <summary>Activates the scene of the specified type, initializing it on first activation, and returns it.</summary>
+        /// <summary>Activates the scene of the specified type, creating it if needed, and returns it.</summary>
         public Scene SetScene(Type type)
         {
             if (!Scenes.ContainsKey(type))
@@ -113,17 +126,13 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             var fromScene = CurrentScene;
             var toScene = Scenes[type];
             CurrentScene = toScene;
-            if (!toScene.Initialized)
-            {
-                Context.InitializeObject(toScene);
-            }
             fromScene?.OnExit(toScene);
             toScene?.OnEnter(fromScene);
 
             return Scenes[type];
         }
 
-        /// <summary>Activates a scene of the specified type, initializing it on first activation, and returns it.</summary>
+        /// <summary>Activates a scene of the specified type, creating it if needed, and returns it.</summary>
         public S SetScene<S>() where S : Scene, new()
         {
             if(!Scenes.ContainsKey(typeof(S)))
@@ -132,10 +141,6 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             var fromScene = CurrentScene;
             var toScene = Scenes[typeof(S)];
             CurrentScene = toScene;
-            if(!toScene.Initialized)
-            {
-                Context.InitializeObject(toScene);
-            }
             fromScene?.OnExit(toScene);
             toScene?.OnEnter(fromScene);
 
