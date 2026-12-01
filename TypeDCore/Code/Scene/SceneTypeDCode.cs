@@ -47,7 +47,7 @@ namespace TypeDCore.Code.Scene
                 {
                     Writer.AddLine("Entities.Update(dt);");
                     Writer.AddLine("UpdateLoop.Update(dt);");
-                    Writer.AddLine("InternalUpdate();");
+                    Writer.AddLine("InternalUpdate(dt);");
                 }
                 else
                 {
