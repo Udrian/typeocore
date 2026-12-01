@@ -16,7 +16,9 @@ entities and update loop. Derived scenes can call `base.InternalUpdate()` to
 retain their parent scene's logic. Setting `Pause` to `true` skips scene updates
 through `SceneManager` without stopping drawing.
 
-Override `InternalDraw` in a generated scene to draw custom content after its
+Implement `InternalDraw` in a generated scene to draw custom content after its
 draw stacks and before the canvas is presented. Derived scenes can call
-`base.InternalDraw()` to retain their parent scene's drawing. Setting `Hide` to
-`true` skips scene drawing through `SceneManager` without stopping updates.
+`base.InternalDraw()` to retain their parent scene's drawing. Existing root
+scene source files without this hook need `protected virtual void InternalDraw() { }`
+added manually. Setting `Hide` to `true` skips scene drawing through
+`SceneManager` without stopping updates.

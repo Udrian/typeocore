@@ -620,8 +620,10 @@ public class ComponentCreationTests
         Assert.DoesNotContain("public bool Hidden", generated);
     }
 
-    [Fact]
-    public void SceneCode_ExposesInheritedDrawHookAndPreservesExistingSceneSources()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SceneCode_ExposesInheritedDrawHook(bool useExistingSource)
     {
         var root = CoreComponent.SceneComponent();
         var baseScene = new Component { Namespace = "Game", ClassName = "Level", BaseInheritedComponent = root };
@@ -629,7 +631,7 @@ public class ComponentCreationTests
         var (baseSource, baseGenerated) = new TestSceneCode(baseScene).GenerateForTest();
         var (derivedSource, derivedGenerated) = new TestSceneCode(derivedScene).GenerateForTest();
 
-        Assert.Contains("protected override void InternalDraw()", baseSource);
+        Assert.Contains("protected virtual void InternalDraw()", baseSource);
         Assert.Contains("protected override void InternalDraw()", derivedSource);
         Assert.Contains("base.InternalDraw();", derivedSource);
         var stacks = baseGenerated.IndexOf("DrawAllStacks(Canvas);", StringComparison.Ordinal);
@@ -642,13 +644,14 @@ public class ComponentCreationTests
         derivedSource = derivedSource
             .Replace("protected override void InternalDraw()", "public int CustomDrawCount { get; private set; }\nprotected override void InternalDraw()")
             .Replace("base.InternalDraw();", "base.InternalDraw(); CustomDrawCount++;");
-        const string existingSource = """
+        var existingSource = """
             namespace Game
             {
                 partial class Level : TypeOEngine.Typedeaf.Core.Scene
                 {
                     protected virtual void InternalInitialize() { }
                     protected virtual void InternalUpdate() { }
+                    protected virtual void InternalDraw() { }
                     protected override void Cleanup() { }
                     public override void OnEnter(TypeOEngine.Typedeaf.Core.Scene from) { }
                     public override void OnExit(TypeOEngine.Typedeaf.Core.Scene to) { }
@@ -660,7 +663,8 @@ public class ComponentCreationTests
             .Select(path => MetadataReference.CreateFromFile(path))
             .Append(MetadataReference.CreateFromFile(typeof(TypeOEngine.Typedeaf.Core.Scene).Assembly.Location));
         var compilation = CSharpCompilation.Create("GeneratedSceneCompatibility",
-            new[] { existingSource, baseGenerated, derivedSource, derivedGenerated }.Select(source => CSharpSyntaxTree.ParseText(source)),
+            new[] { useExistingSource ? existingSource : baseSource, baseGenerated, derivedSource, derivedGenerated }
+                .Select(source => CSharpSyntaxTree.ParseText(source)),
             references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         using var assembly = new MemoryStream();
         var result = compilation.Emit(assembly);

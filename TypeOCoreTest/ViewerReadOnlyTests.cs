@@ -19,11 +19,11 @@ namespace TypeOCoreTest;
 public class ViewerReadOnlyTests
 {
     [Fact]
-    public void ReopeningPanelReplacesViewerAndTracksCurrentComponent()
-    {
-        if (Application.Current == null)
-            AppBuilder.Configure<Application>().UsePlatformDetect().SetupWithoutStarting();
+    public Task ReopeningPanelReplacesViewerAndTracksCurrentComponent() =>
+        AvaloniaTestSession.Run(VerifyReopeningPanel);
 
+    private static void VerifyReopeningPanel()
+    {
         var project = ComponentCreationTests.MakeProject();
         var hooks = (IHookModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.HookModel", true));
         var viewers = new List<TestViewer>();
@@ -122,11 +122,11 @@ public class ViewerReadOnlyTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void ReadOnlyIndicatorTracksFocusedComponentAndEditing(bool hasCamera)
-    {
-        if (Application.Current == null)
-            AppBuilder.Configure<Application>().UsePlatformDetect().SetupWithoutStarting();
+    public Task ReadOnlyIndicatorTracksFocusedComponentAndEditing(bool hasCamera) =>
+        AvaloniaTestSession.Run(() => VerifyReadOnlyIndicator(hasCamera));
 
+    private static void VerifyReadOnlyIndicator(bool hasCamera)
+    {
         var project = ComponentCreationTests.MakeProject();
         var hooks = (IHookModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.HookModel", true));
         var viewerSettings = new ViewerSettingContext();

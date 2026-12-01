@@ -15,6 +15,7 @@
     "Avalonia.Themes.Fluent-12.1.4;nuget;dev",
     "Avalonia.Fonts.Inter-12.1.4;nuget;dev",
     "Avalonia.Diagnostics-11.3.22;nuget;dev",
+    "Avalonia.Headless-12.1.4;nuget;test",
     "coverlet.collector-10.1.0;nuget;test",
     "Microsoft.NET.Test.Sdk-18.11.0;nuget;test",
     "xunit-2.9.3;nuget;test",

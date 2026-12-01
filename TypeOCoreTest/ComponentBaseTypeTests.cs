@@ -524,9 +524,11 @@ public class ComponentBaseTypeTests
     }
 
     [Fact]
-    public void EnginePropertyTemplates_LoadWithoutEditorAssembly()
+    public Task EnginePropertyTemplates_LoadWithoutEditorAssembly() =>
+        AvaloniaTestSession.Run(VerifyEnginePropertyTemplates);
+
+    private static void VerifyEnginePropertyTemplates()
     {
-        AppBuilder.Configure<Application>().UsePlatformDetect().SetupWithoutStarting();
         VerifyCustomPropertyDialogLayout();
         Assert.NotNull(new Vec2PropertyDefinition().CreateTemplate());
         Assert.NotNull(new Vec2iPropertyDefinition().CreateTemplate());
@@ -699,7 +701,8 @@ public class ComponentBaseTypeTests
                     root.Measure(size);
                     root.Arrange(new Rect(size));
                     Assert.True(fields.Bounds.Bottom <= footer.Bounds.Top);
-                    Assert.True(footer.Bounds.Bottom <= root.Bounds.Height);
+                    Assert.True(footer.Bounds.Bottom <= root.Bounds.Height,
+                        $"Footer {footer.Bounds}, root {root.Bounds}, requested {size}");
                     if (existing == null)
                     {
                         Assert.True(rememberProperty.Bounds.Right <= cancel.Bounds.Left);
