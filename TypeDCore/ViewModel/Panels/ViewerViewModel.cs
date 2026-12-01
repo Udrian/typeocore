@@ -42,6 +42,8 @@ namespace TypeDCore.ViewModel.Panels
         Border EditStatus { get; set; }
         Border EditOutline { get; set; }
         TextBlock EditStatusText { get; set; }
+        Border ReadOnlyStatus { get; set; }
+        Component DisplayedComponent { get; set; }
         IPropertyEditorModel PropertyEditorModel { get; set; }
         ViewerCamera AttachedCamera { get; set; }
 
@@ -117,7 +119,9 @@ namespace TypeDCore.ViewModel.Panels
                 ViewerPanel.ViewerHost.Children.Add(viewerControl);
 
                 Viewer.Init();
+                EnsureStatusBar();
                 AttachCamera();
+                UpdateEditStatus();
                 if (DropHandler == null)
                     AttachDrop(viewerControl);
             }
@@ -139,25 +143,6 @@ namespace TypeDCore.ViewModel.Panels
                 camera.Set(restore.X, restore.Y, restore.Zoom);
             CameraToRestore = null;
 
-            if (ZoomButton == null)
-            {
-                ZoomButton = new Button
-                {
-                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
-                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Bottom,
-                    Margin = new Avalonia.Thickness(6),
-                    Padding = new Avalonia.Thickness(6, 2),
-                    FontSize = 11,
-                    Opacity = 0.8,
-                    Focusable = false,
-                    ZIndex = 1
-                };
-                ToolTip.SetTip(ZoomButton, CameraHelpText());
-                // Shortcuts can be changed in the options, so refresh the help when it's about to show
-                ZoomButton.PointerEntered += (_, _) => ToolTip.SetTip(ZoomButton, CameraHelpText());
-                ZoomButton.Click += (_, _) => Viewer?.Camera?.Reset();
-                ViewerPanel.ViewerHost.Children.Add(CreateStatusBar());
-            }
             ZoomButton.IsVisible = true;
 
             AttachedCamera = camera;
@@ -166,10 +151,34 @@ namespace TypeDCore.ViewModel.Panels
             CameraChanged();
         }
 
-        // Shows the active property editing state next to the zoom button, with a button to exit it
-        Control CreateStatusBar()
+        void EnsureStatusBar()
         {
+            if (ZoomButton != null)
+                return;
+            ZoomButton = new Button
+            {
+                Margin = new Avalonia.Thickness(6),
+                Padding = new Avalonia.Thickness(6, 2),
+                FontSize = 11,
+                Opacity = 0.8,
+                Focusable = false,
+                IsVisible = false
+            };
+            ToolTip.SetTip(ZoomButton, CameraHelpText());
+            ZoomButton.PointerEntered += (_, _) => ToolTip.SetTip(ZoomButton, CameraHelpText());
+            ZoomButton.Click += (_, _) => Viewer?.Camera?.Reset();
+
             EditStatusText = new TextBlock { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, FontSize = 11 };
+            ReadOnlyStatus = new Border
+            {
+                Child = new TextBlock { Text = "Read only", FontSize = 11, Foreground = Avalonia.Media.Brushes.White },
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromArgb(192, 0, 0, 0)),
+                Margin = new Avalonia.Thickness(6),
+                Padding = new Avalonia.Thickness(4, 2),
+                IsHitTestVisible = false,
+                IsVisible = false
+            };
             var exit = new Button
             {
                 Content = "Exit",
@@ -193,10 +202,9 @@ namespace TypeDCore.ViewModel.Panels
                 HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
                 VerticalAlignment = Avalonia.Layout.VerticalAlignment.Bottom,
                 ZIndex = 1,
-                Children = { EditStatus, ZoomButton }
+                Children = { EditStatus, ReadOnlyStatus, ZoomButton }
             };
-            UpdateEditStatus();
-            return bar;
+            ViewerPanel.ViewerHost.Children.Add(bar);
         }
 
         void UpdateEditStatus()
@@ -204,7 +212,10 @@ namespace TypeDCore.ViewModel.Panels
             RunOnUIThread(() =>
             {
                 var session = PropertyEditorModel?.Current;
-                UpdateEditOutline(session != null);
+                var readOnly = Viewer != null && DisplayedComponent?.ReadOnly == true;
+                UpdateEditOutline(session != null, readOnly);
+                if (ReadOnlyStatus != null)
+                    ReadOnlyStatus.IsVisible = readOnly;
                 if (EditStatus == null)
                     return;
                 EditStatus.IsVisible = session != null;
@@ -214,10 +225,10 @@ namespace TypeDCore.ViewModel.Panels
         }
 
         // A colored frame over the whole viewer that does not take part in pointer input
-        void UpdateEditOutline(bool editing)
+        void UpdateEditOutline(bool editing, bool readOnly)
         {
             var setting = SettingModel?.GetContext<ViewerSettingContext>();
-            var show = editing && setting != null && setting.ShowEditOutline.Value;
+            var show = readOnly || (editing && setting != null && setting.ShowEditOutline.Value);
             if (show && EditOutline == null)
             {
                 EditOutline = new Border { BorderThickness = new Avalonia.Thickness(3), IsHitTestVisible = false, ZIndex = 1 };
@@ -228,8 +239,13 @@ namespace TypeDCore.ViewModel.Panels
             EditOutline.IsVisible = show;
             if (show)
             {
-                var color = setting.EditOutlineColor.Value;
-                EditOutline.BorderBrush = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromArgb(color.A, color.R, color.G, color.B));
+                if (readOnly)
+                    EditOutline.BorderBrush = Avalonia.Media.Brushes.Red;
+                else
+                {
+                    var color = setting.EditOutlineColor.Value;
+                    EditOutline.BorderBrush = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromArgb(color.A, color.R, color.G, color.B));
+                }
             }
         }
 
@@ -312,6 +328,8 @@ namespace TypeDCore.ViewModel.Panels
                 Viewer.Unload();
                 Viewer = null;
             }
+            DisplayedComponent = null;
+            UpdateEditStatus();
         }
 
         void GameStop(GameStopHook hook)
@@ -341,6 +359,7 @@ namespace TypeDCore.ViewModel.Panels
             Viewer.Unload();
             ViewerPanel.ViewerHost.Children.Remove(Viewer as Control);
             Viewer = null;
+            UpdateEditStatus();
         }
 
         void SimulationResetRequested()
@@ -371,7 +390,11 @@ namespace TypeDCore.ViewModel.Panels
 
             Load();
             if (component != null && !component.Removed && Viewer != null)
+            {
+                DisplayedComponent = component;
                 Viewer.Load(component);
+                UpdateEditStatus();
+            }
         }
 
         static void RunOnUIThread(Action action)
@@ -388,20 +411,28 @@ namespace TypeDCore.ViewModel.Panels
 
         void ComponentClosed(CloseComponentHook hook)
         {
+            if (hook.Project != Project)
+                return;
             if (ComponentToReload != null && ComponentToReload.FullName == hook.Component.FullName)
                 ComponentToReload = null;
 
+            if (!ReferenceEquals(DisplayedComponent, hook.Component))
+                return;
             if (Viewer != null)
             {
                 Viewer.Unload();
             }
+            DisplayedComponent = null;
+            UpdateEditStatus();
         }
 
         void ComponentFocus(ComponentFocusHook hook)
         {
-            if (!hook.Root)
+            if (hook.Project != Project || !hook.Root)
                 return;
 
+            DisplayedComponent = hook.Component;
+            UpdateEditStatus();
             if (IsBuildInProgress || IsGameStopped)
             {
                 ComponentToReload = hook.Component;
