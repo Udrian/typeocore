@@ -147,17 +147,19 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             return Scenes[typeof(S)] as S;
         }
 
-        /// <summary>Updates the active scene.</summary>
+        /// <summary>Updates the active scene unless it is paused.</summary>
         public virtual void Update(double dt)
         {
-            CurrentScene?.Update(dt);
+            if (CurrentScene != null && !CurrentScene.Pause)
+                CurrentScene.Update(dt);
         }
 
-        /// <summary>Draws the active scene to the game's canvas.</summary>
+        /// <summary>Draws the active scene to the game's canvas unless it is hidden.</summary>
         public virtual void Draw()
         {
             Canvas?.PreDraw();
-            CurrentScene?.Draw();
+            if (CurrentScene != null && !CurrentScene.Hide)
+                CurrentScene?.Draw();
             Canvas?.PostDraw();
         }
     }

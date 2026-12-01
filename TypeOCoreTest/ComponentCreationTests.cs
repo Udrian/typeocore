@@ -1,6 +1,8 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using TypeD.Helpers;
 using TypeD.Models.Data;
 using TypeD.Models.Data.PropertyDefinitions;
@@ -618,6 +620,58 @@ public class ComponentCreationTests
     }
 
     [Fact]
+    public void SceneCode_ExposesInheritedDrawHookAndPreservesExistingSceneSources()
+    {
+        var root = CoreComponent.SceneComponent();
+        var baseScene = new Component { Namespace = "Game", ClassName = "Level", BaseInheritedComponent = root };
+        var derivedScene = new Component { Namespace = "Game", ClassName = "BossLevel", BaseInheritedComponent = baseScene };
+        var (baseSource, baseGenerated) = new TestSceneCode(baseScene).GenerateForTest();
+        var (derivedSource, derivedGenerated) = new TestSceneCode(derivedScene).GenerateForTest();
+
+        Assert.Contains("protected override void InternalDraw()", baseSource);
+        Assert.Contains("protected override void InternalDraw()", derivedSource);
+        Assert.Contains("base.InternalDraw();", derivedSource);
+        var stacks = baseGenerated.IndexOf("DrawAllStacks(Canvas);", StringComparison.Ordinal);
+        var hook = baseGenerated.IndexOf("InternalDraw();", StringComparison.Ordinal);
+        var present = baseGenerated.IndexOf("Canvas?.Present();", StringComparison.Ordinal);
+        Assert.True(stacks >= 0 && stacks < hook && hook < present);
+        Assert.DoesNotContain("InternalDraw();", derivedGenerated);
+        Assert.Contains("base.Draw();", derivedGenerated);
+
+        derivedSource = derivedSource
+            .Replace("protected override void InternalDraw()", "public int CustomDrawCount { get; private set; }\nprotected override void InternalDraw()")
+            .Replace("base.InternalDraw();", "base.InternalDraw(); CustomDrawCount++;");
+        const string existingSource = """
+            namespace Game
+            {
+                partial class Level : TypeOEngine.Typedeaf.Core.Scene
+                {
+                    protected virtual void InternalInitialize() { }
+                    protected virtual void InternalUpdate() { }
+                    protected override void Cleanup() { }
+                    public override void OnEnter(TypeOEngine.Typedeaf.Core.Scene from) { }
+                    public override void OnExit(TypeOEngine.Typedeaf.Core.Scene to) { }
+                }
+            }
+            """;
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+            .Split(Path.PathSeparator)
+            .Select(path => MetadataReference.CreateFromFile(path))
+            .Append(MetadataReference.CreateFromFile(typeof(TypeOEngine.Typedeaf.Core.Scene).Assembly.Location));
+        var compilation = CSharpCompilation.Create("GeneratedSceneCompatibility",
+            new[] { existingSource, baseGenerated, derivedSource, derivedGenerated }.Select(source => CSharpSyntaxTree.ParseText(source)),
+            references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assembly = new MemoryStream();
+        var result = compilation.Emit(assembly);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        var type = Assembly.Load(assembly.ToArray()).GetType("Game.BossLevel", throwOnError: true);
+        var scene = Assert.IsAssignableFrom<TypeOEngine.Typedeaf.Core.Scene>(Activator.CreateInstance(type, nonPublic: true));
+        scene.Draw();
+        Assert.Equal(1, type.GetProperty("CustomDrawCount").GetValue(scene));
+    }
+
+    [Fact]
     public void CreationValidation_ShowsQualifiedNameAndChecksNamespacesAndPendingDuplicates()
     {
         var project = MakeProject();
@@ -958,6 +1012,19 @@ public class ComponentCreationTests
     }
 
     private sealed class TestEntityCode(Component component) : EntityCode(component)
+    {
+        public (string Source, string Generated) GenerateForTest()
+        {
+            Writer.TargetFile = TypeDFile;
+            InitTypeDClass();
+            Writer.TargetFile = BaseFile;
+            InitClass();
+            Generate();
+            return (BaseFile.Output.ToString(), TypeDFile.Output.ToString());
+        }
+    }
+
+    private sealed class TestSceneCode(Component component) : TypeDCore.Code.Scene.SceneCode(component)
     {
         public (string Source, string Generated) GenerateForTest()
         {

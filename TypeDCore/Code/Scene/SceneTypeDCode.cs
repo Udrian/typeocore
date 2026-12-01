@@ -47,17 +47,20 @@ namespace TypeDCore.Code.Scene
                 {
                     Writer.AddLine("Entities.Update(dt);");
                     Writer.AddLine("UpdateLoop.Update(dt);");
+                    Writer.AddLine("InternalUpdate();");
                 }
                 else
                 {
                     Writer.AddLine("base.Update(dt);");
                 }
             }));
+
             AddFunction(new Function("public override void Draw()", () => {
                 if (IsBaseComponentType)
                 {
                     Writer.AddLine("Canvas?.Clear(ClearColor);");
                     Writer.AddLine("DrawAllStacks(Canvas);");
+                    Writer.AddLine("InternalDraw();");
                     Writer.AddLine("Canvas?.Present();");
                 }
                 else

@@ -168,6 +168,44 @@ public class SceneManagerTests
         public override void OnEnter(Scene from) { }
     }
 
+    public sealed class HiddenSceneGame : Game
+    {
+        public FirstScene Scene { get; private set; }
+        public int DrawCountWhileHidden { get; private set; }
+
+        protected override void Initialize()
+        {
+            base.Initialize();
+            Scene = Scenes.SetScene<FirstScene>();
+        }
+
+        public override void Update(double dt)
+        {
+            Scene.Hide = true;
+            Scenes.Update(dt);
+            Scenes.Draw();
+            DrawCountWhileHidden = Scene.DrawCount;
+            Scene.Hide = false;
+            Scenes.Draw();
+            Exit();
+        }
+
+        public override void Draw() { }
+    }
+
+    [Fact]
+    public void HiddenSceneContinuesUpdatingAndDrawsWhenShownAgain()
+    {
+        var typeO = Assert.IsType<TypeO>(TypeO.Create<HiddenSceneGame>("hidden-scene-test"));
+
+        typeO.Start();
+
+        var game = Assert.IsType<HiddenSceneGame>(typeO.Context.Game);
+        Assert.Equal(0, game.DrawCountWhileHidden);
+        Assert.Equal(1, game.Scene.UpdateCount);
+        Assert.Equal(1, game.Scene.DrawCount);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

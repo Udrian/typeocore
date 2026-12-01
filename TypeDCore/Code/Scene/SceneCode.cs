@@ -44,6 +44,8 @@ namespace TypeDCore.Code.Scene
 
             if(IsBaseComponentType)
             {
+                AddFunction(new Function("protected virtual void InternalUpdate()", () => { }));
+                AddFunction(new Function("protected virtual void InternalDraw()", () => { }));
                 AddFunction(new Function("protected virtual void InternalInitialize()", () => { }));
                 AddFunction(new Function("protected override void Cleanup()", () => { }));
                 AddFunction(new Function("public override void OnEnter(Scene from)", () => { }));
@@ -53,6 +55,12 @@ namespace TypeDCore.Code.Scene
             {
                 AddFunction(new Function("protected override void InternalInitialize()", () => {
                     Writer.AddLine("base.InternalInitialize();");
+                }));
+                AddFunction(new Function("protected override void InternalUpdate()", () => {
+                    Writer.AddLine("base.InternalUpdate();");
+                }));
+                AddFunction(new Function("protected override void InternalDraw()", () => {
+                    Writer.AddLine("base.InternalDraw();");
                 }));
                 AddFunction(new Function("protected override void Cleanup()", () => {
                     Writer.AddLine("base.Cleanup();");
