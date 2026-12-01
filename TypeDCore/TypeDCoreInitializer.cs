@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Dock.Model.Core;
 using TypeD;
@@ -34,6 +35,18 @@ namespace TypeDCore
 {
     internal class TypeDCoreInitializer : TypeDModuleInitializer
     {
+        public override IEnumerable<FormatVersionDefinition> FormatVersions =>
+        [
+            new FormatVersionDefinition(FormatDocumentKind.Component, 1,
+                new Dictionary<int, Action<JsonObject>> { [0] = UpgradeDrawableTemplate })
+        ];
+
+        private static void UpgradeDrawableTemplate(JsonObject component)
+        {
+            if (component["TemplateClass"]?.GetValue<string>() == "TypeDCore.Components.DrawableComponentTemplate")
+                component["TemplateClass"] = CoreComponent.DrawableComponent().Template.GetType().FullName;
+        }
+
         // Project
         Project Project { get; set; }
 
@@ -738,7 +751,8 @@ namespace TypeDCore
             }
 
             hook.Menu.Items.Add(new MenuItem { IsSeparator = true });
-            if (hook.SelectedComponent?.ReadOnly != true)
+            var addTarget = hook.SelectedComponent ?? hook.OpenedComponent;
+            if (addTarget != null && !addTarget.ReadOnly && !addTarget.Removed && addTarget.Template?.CanHaveChildren != false)
             {
                 hook.Menu.Items.Add(
                     new MenuItem()
@@ -747,7 +761,11 @@ namespace TypeDCore
                         ClickParameter = "LoadedProject",
                         Click = (param) =>
                         {
-                            EditorCommandRegistry.Execute("node.add-child", new AddNodeCommandData { Project = param as Project });
+                            EditorCommandRegistry.Execute("node.add-child", new AddNodeCommandData
+                            {
+                                Project = param as Project ?? hook.Project,
+                                Node = addTarget
+                            });
                         }
                     }
                 );

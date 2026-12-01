@@ -38,21 +38,24 @@ namespace TypeDCore.Commands
 
         public override bool CanExecute(AddNodeCommandData parameter)
         {
-            return parameter?.Project != null && GetParents().Count > 0;
+            return parameter?.Project != null && GetParents(parameter).Count > 0;
         }
 
-        private List<TypeD.Models.Data.Component> GetParents()
+        private List<TypeD.Models.Data.Component> GetParents(AddNodeCommandData parameter)
         {
             var selected = NodeSelectionModel.SelectedNodes.ToList();
+            if (parameter.Node != null && !selected.Contains(parameter.Node))
+                selected = new List<TypeD.Models.Data.Component> { parameter.Node };
             if (selected.Count == 0 && NodeSelectionModel.SelectedNode != null)
                 selected.Add(NodeSelectionModel.SelectedNode);
-            return selected.Where(node => !node.ReadOnly && !node.Removed).ToList();
+            return selected.Where(node => !node.ReadOnly && !node.Removed && node.Template?.CanHaveChildren != false).ToList();
         }
 
         public override async void Execute(AddNodeCommandData parameter)
         {
-            var parents = GetParents();
-            var parentComponent = NodeSelectionModel.SelectedNode is { } primary && parents.Contains(primary) ? primary : parents.FirstOrDefault();
+            var parents = GetParents(parameter);
+            var primary = parameter.Node ?? NodeSelectionModel.SelectedNode;
+            var parentComponent = primary != null && parents.Contains(primary) ? primary : parents.FirstOrDefault();
             if (parentComponent == null)
                 return;
 

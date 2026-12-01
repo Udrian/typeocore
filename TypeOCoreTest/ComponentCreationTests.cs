@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using TypeD.Helpers;
+using TypeD.Commands;
 using TypeD.Models.Data;
 using TypeD.Models.Data.PropertyDefinitions;
 using TypeD.Models.Data.Hooks;
@@ -780,6 +781,103 @@ public class ComponentCreationTests
         initializerType.GetMethod("ComponentContextMenuOpened", BindingFlags.Instance | BindingFlags.NonPublic)
             .Invoke(initializer, new object[] { context });
         CheckMenu(Assert.Single(context.Menu.Items, item => item.Name == "_Create Component"), null);
+    }
+
+    [Fact]
+    public void ComponentContextMenu_OffersAddChildOnlyForEligibleTarget()
+    {
+        var assembly = typeof(CoreComponent).Assembly;
+        var initializerType = assembly.GetType("TypeDCore.TypeDCoreInitializer", true);
+        var initializer = Activator.CreateInstance(initializerType, true);
+        var entity = CoreComponent.EntityComponent();
+        var drawable = CoreComponent.DrawableComponent();
+        var selection = DispatchProxy.Create<INodeSelectionModel, CallbackProxy>();
+        ((CallbackProxy)selection).Callback = (method, args) =>
+            method.Name == "get_SelectedNodes" ? new[] { entity } : null;
+        initializerType.GetProperty("NodeSelectionModel", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(initializer, selection);
+        var componentModel = DispatchProxy.Create<IComponentModel, CallbackProxy>();
+        ((CallbackProxy)componentModel).Callback = (_, _) => false;
+        initializerType.GetProperty("ComponentModel", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(initializer, componentModel);
+        var clipboard = DispatchProxy.Create<INodeClipboardModel, CallbackProxy>();
+        ((CallbackProxy)clipboard).Callback = (_, _) => false;
+        var resources = DispatchProxy.Create<IResourceModel, CallbackProxy>();
+        ((CallbackProxy)resources).Callback = (_, _) => clipboard;
+        initializerType.GetProperty("Resources").SetValue(initializer, resources);
+        var addPropertyType = assembly.GetType("TypeDCore.Commands.AddCustomPropertyCommand", true);
+        initializerType.GetProperty("AddCustomPropertyCommand", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(initializer, RuntimeHelpers.GetUninitializedObject(addPropertyType));
+        object executedData = null;
+        var registry = DispatchProxy.Create<IEditorCommandRegistry, CallbackProxy>();
+        ((CallbackProxy)registry).Callback = (_, args) => { executedData = args[1]; return true; };
+        initializerType.GetProperty("EditorCommandRegistry", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(initializer, registry);
+        var project = MakeProject();
+
+        Menu CreateMenu(Component target)
+        {
+            var hook = new ComponentContextMenuHook { Project = project, OpenedComponent = entity, SelectedComponent = target, Menu = new Menu() };
+            initializerType.GetMethod("ComponentContextMenuOpened", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(initializer, new object[] { hook });
+            return hook.Menu;
+        }
+
+        Assert.DoesNotContain(CreateMenu(drawable).Items, item => item.Name == "_Add Child Node");
+        var add = Assert.Single(CreateMenu(entity).Items, item => item.Name == "_Add Child Node");
+        add.Click(project);
+        Assert.Same(entity, executedData.GetType().GetProperty("Node").GetValue(executedData));
+    }
+
+    [Fact]
+    public void AddChildCommand_UsesExplicitTargetInsteadOfUnrelatedSelection()
+    {
+        var entity = CoreComponent.EntityComponent();
+        var drawable = CoreComponent.DrawableComponent();
+        var selection = DispatchProxy.Create<INodeSelectionModel, CallbackProxy>();
+        ((CallbackProxy)selection).Callback = (method, _) => method.Name switch
+        {
+            "get_SelectedNodes" => new[] { entity },
+            "get_SelectedNode" => entity,
+            _ => null
+        };
+        var dialogCalls = 0;
+        var dialog = DispatchProxy.Create<IEditorDialogModel, CallbackProxy>();
+        ((CallbackProxy)dialog).Callback = (_, _) => { dialogCalls++; return Task.FromResult<Component>(null); };
+        var registry = DispatchProxy.Create<IEditorCommandRegistry, CallbackProxy>();
+        ((CallbackProxy)registry).Callback = (_, _) => null;
+        var resources = DispatchProxy.Create<IResourceModel, CallbackProxy>();
+        ((CallbackProxy)resources).Callback = (method, _) =>
+        {
+            var service = method.GetGenericArguments()[0];
+            if (service == typeof(INodeSelectionModel)) return selection;
+            if (service == typeof(IEditorDialogModel)) return dialog;
+            if (service == typeof(IEditorCommandRegistry)) return registry;
+            return null;
+        };
+        var resourceProperty = typeof(ViewModelBase).GetProperty(nameof(ViewModelBase.ResourceModel));
+        var previousResources = resourceProperty.GetValue(null);
+        resourceProperty.SetValue(null, resources);
+        try
+        {
+            var assembly = typeof(CoreComponent).Assembly;
+            var commandType = assembly.GetType("TypeDCore.Commands.AddNodeCommand", true);
+            var command = (CustomCommand)Activator.CreateInstance(commandType, new object[] { resources });
+            var dataType = assembly.GetType("TypeDCore.Commands.Data.AddNodeCommandData", true);
+            var data = Activator.CreateInstance(dataType);
+            dataType.GetProperty("Project").SetValue(data, MakeProject());
+            dataType.GetProperty("Node").SetValue(data, drawable);
+
+            Assert.False(command.CanExecute(data));
+            command.Execute(data);
+            Assert.Equal(0, dialogCalls);
+
+            dataType.GetProperty("Node").SetValue(data, entity);
+            Assert.True(command.CanExecute(data));
+            command.Execute(data);
+            Assert.Equal(1, dialogCalls);
+        }
+        finally
+        {
+            resourceProperty.SetValue(null, previousResources);
+        }
     }
 
     [Theory]

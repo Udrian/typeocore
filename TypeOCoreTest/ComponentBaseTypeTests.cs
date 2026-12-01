@@ -983,7 +983,7 @@ public class ComponentBaseTypeTests
     [Theory]
     [InlineData("Entity", true, true)]
     [InlineData("Scene", true, true)]
-    [InlineData("Drawable", false, true)]
+    [InlineData("Drawable", false, false)]
     public void ChildFilter_AcceptsExpectedRootTypes(string parentName, bool acceptsEntity, bool acceptsDrawable)
     {
         var parent = (Func<Component>)BaseDefinitions().First(d => (string)d[0] == parentName)[1];
@@ -1090,6 +1090,45 @@ public class ComponentBaseTypeTests
 
         level.Removed = true;
         Assert.True(template.CanAddChild(level));
+    }
+
+    [Fact]
+    public void DrawableComponent_CannotHaveChildren()
+    {
+        var drawable = CoreComponent.DrawableComponent();
+        var drawableChild = Child("Sprite", CoreComponent.DrawableComponent(), false);
+        var derivedDrawable = Derive("AnimatedSprite", CoreComponent.DrawableComponent());
+        var entityChild = Child("ChildEntity", CoreComponent.EntityComponent(), false);
+        var filter = new FilterHelper();
+
+        drawable.Template.ChildrenFilter(filter);
+
+        Assert.False(drawable.Template.CanHaveChildren);
+        Assert.True(filter.ExcludeAll);
+        Assert.False(drawable.Template.CanAddChild(drawableChild));
+        Assert.False(drawable.Template.CanAddChild(derivedDrawable));
+        Assert.False(drawable.Template.CanAddChild(entityChild));
+        Assert.True(filter.Filter(drawableChild.RootBaseComponent.FullName));
+        Assert.True(filter.Filter(entityChild.RootBaseComponent.FullName));
+        Assert.True(new FilterHelperProbe(CoreComponent.EntityComponent()).Accepts(drawableChild));
+        Assert.True(CoreComponent.EntityComponent().Template.CanHaveChildren);
+    }
+
+    [Fact]
+    public void LegacyDrawableTemplateName_UpgradesToGenericTemplate()
+    {
+        var initializerType = typeof(CoreComponent).Assembly.GetType("TypeDCore.TypeDCoreInitializer", true);
+        var initializer = (TypeDModuleInitializer)Activator.CreateInstance(initializerType);
+        var formatsType = typeof(Component).Assembly.GetType("TypeD.Models.FormatVersionModel", true);
+        var formats = (IFormatVersionModel)Activator.CreateInstance(formatsType);
+        using var registration = formats.Register("TypeOCore", Assert.Single(initializer.FormatVersions));
+        var document = System.Text.Json.Nodes.JsonNode.Parse(
+            """{"TemplateClass":"TypeDCore.Components.DrawableComponentTemplate"}""").AsObject();
+
+        var upgraded = formats.Upgrade(document, FormatDocumentKind.Component);
+
+        Assert.Equal(CoreComponent.DrawableComponent().Template.GetType().FullName, upgraded["TemplateClass"].GetValue<string>());
+        Assert.Equal(1, upgraded["FormatVersions"]["TypeOCore"].GetValue<int>());
     }
 
     [Fact]
@@ -1234,6 +1273,7 @@ public class ComponentBaseTypeTests
         Assert.False(new FilterHelperProbe(CoreComponent.DrawableComponent()).Accepts(window));
         Assert.False(new FilterHelperProbe(window).Accepts(CoreComponent.EntityComponent()));
         Assert.True(new FilterHelperProbe(CoreComponent.GameComponent()).Accepts(window));
+        Assert.False(window.Template.CanHaveChildren);
         Assert.False(window.Template.CanAddChild(CoreComponent.EntityComponent()));
     }
 
