@@ -631,27 +631,27 @@ public class ComponentCreationTests
         var (baseSource, baseGenerated) = new TestSceneCode(baseScene).GenerateForTest();
         var (derivedSource, derivedGenerated) = new TestSceneCode(derivedScene).GenerateForTest();
 
-        Assert.Contains("protected virtual void InternalDraw()", baseSource);
-        Assert.Contains("protected override void InternalDraw()", derivedSource);
-        Assert.Contains("base.InternalDraw();", derivedSource);
+        Assert.Contains("protected virtual void InternalDraw(ICanvas canvas)", baseSource);
+        Assert.Contains("protected override void InternalDraw(ICanvas canvas)", derivedSource);
+        Assert.Contains("base.InternalDraw(canvas);", derivedSource);
         var stacks = baseGenerated.IndexOf("DrawAllStacks(Canvas);", StringComparison.Ordinal);
-        var hook = baseGenerated.IndexOf("InternalDraw();", StringComparison.Ordinal);
+        var hook = baseGenerated.IndexOf("InternalDraw(Canvas);", StringComparison.Ordinal);
         var present = baseGenerated.IndexOf("Canvas?.Present();", StringComparison.Ordinal);
         Assert.True(stacks >= 0 && stacks < hook && hook < present);
-        Assert.DoesNotContain("InternalDraw();", derivedGenerated);
+        Assert.DoesNotContain("InternalDraw(Canvas);", derivedGenerated);
         Assert.Contains("base.Draw();", derivedGenerated);
 
         derivedSource = derivedSource
-            .Replace("protected override void InternalDraw()", "public int CustomDrawCount { get; private set; }\nprotected override void InternalDraw()")
-            .Replace("base.InternalDraw();", "base.InternalDraw(); CustomDrawCount++;");
+            .Replace("protected override void InternalDraw(ICanvas canvas)", "public int CustomDrawCount { get; private set; }\nprotected override void InternalDraw(ICanvas canvas)")
+            .Replace("base.InternalDraw(canvas);", "base.InternalDraw(canvas); CustomDrawCount++;");
         var existingSource = """
             namespace Game
             {
                 partial class Level : TypeOEngine.Typedeaf.Core.Scene
                 {
                     protected virtual void InternalInitialize() { }
-                    protected virtual void InternalUpdate() { }
-                    protected virtual void InternalDraw() { }
+                    protected virtual void InternalUpdate(double dt) { }
+                    protected virtual void InternalDraw(TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces.ICanvas canvas) { }
                     protected override void Cleanup() { }
                     public override void OnEnter(TypeOEngine.Typedeaf.Core.Scene from) { }
                     public override void OnExit(TypeOEngine.Typedeaf.Core.Scene to) { }
