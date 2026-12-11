@@ -7,9 +7,9 @@ Mark writable properties on a `TypeOObject` with
 `Initialize`, including private properties declared by base classes.
 Unmarked properties are never injected.
 
-Supported property types are `Context`, `Game`, `Scene`, `Entity`, `ILogger`
+Supported property types are `Context`, `Game`, `Scene`, `Entity`, `ILogger`, `EntityData`
 (including compatible concrete implementations), hardware interfaces, and
-registered service types. Game, Scene, and Entity properties may use derived
+registered service types. Game, Scene, EntityData, and Entity properties may use derived
 types. Scene resolves through `Game.Scenes.GetScene` using the property type:
 an exact registered type wins, followed by a single assignable scene. If multiple
 scenes match, the compatible `CurrentScene` is used; otherwise no scene is selected.
@@ -26,6 +26,28 @@ Their owning Scene is assigned structurally when the list is created, so inactiv
 scenes keep their own entity draw/update stacks regardless of the current scene.
 Unsupported types, read-only properties, static properties, and indexers
 are configuration errors even when optional.
+
+## Entity data
+
+Derive data from `EntityData` and mark the owner's writable concrete data
+property with `[TypeOInject]`. TypeO creates a separate instance for each owner,
+injects its dependencies, and calls its protected `Initialize` before the owner's
+initialization. The data type needs a public parameterless constructor.
+When an owner is destroyed, `Context.DestroyObject` finds its current concrete
+`EntityData` properties and injected interface properties through reflection,
+cleans up their data, and unregisters it. Override
+the data's `Cleanup` to release its resources. Initialization failures are not
+rolled back automatically.
+
+An owned `Logic` can mark a compatible data property with `[TypeOInject]` to
+receive the owner's existing instance, including through an interface implemented
+by the data class. If the owner has no data, a concrete data property on the
+logic creates data owned by that logic instead. A logic that owns its data must
+inject `Context` and call `Context.DestroyObject(data)` in its `Cleanup`;
+destroying logic never automatically cleans its data, which may be shared.
+Multiple matching instances or an incompatible owner cause an injection error. TypeO finds the
+current data value by reflecting over the owner's data properties, including
+private, inherited, and unmarked properties.
 
 ## Scene lifecycle
 

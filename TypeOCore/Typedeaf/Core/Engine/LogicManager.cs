@@ -39,6 +39,9 @@ namespace TypeOEngine.Typedeaf.Core
             /// <summary>Cleans up the logic manager.</summary>
             protected override void Cleanup()
             {
+                foreach (var logic in Logics)
+                    Context.DestroyLogic(logic, UpdateLoop);
+                Logics.Clear();
             }
 
             /// <summary>

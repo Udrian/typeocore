@@ -227,6 +227,442 @@ namespace TypeOCoreTest
             protected override void Cleanup() { }
         }
 
+        public interface IDataContract
+        {
+            int Value { get; set; }
+        }
+
+        public class TestEntityData : EntityData, IDataContract
+        {
+            [TypeOInject]
+            public Context Runtime { get; private set; }
+            [TypeOInject]
+            public Entity Entity { get; private set; }
+            public int Value { get; set; }
+            public int InitializeCount { get; private set; }
+            public int CleanupCount { get; private set; }
+
+            protected override void Initialize()
+            {
+                Assert.NotNull(Runtime);
+                Assert.NotNull(Entity);
+                Assert.Contains(Entity, Runtime.ListAllTypeOObjects());
+                InitializeCount++;
+            }
+
+            protected override void Cleanup() => CleanupCount++;
+        }
+
+        public class DataOwner : Entity
+        {
+            [TypeOInject]
+            public TestEntityData Data { get; private set; }
+            public bool DataReadyAtInitialize { get; private set; }
+
+            protected override void Initialize()
+            {
+                base.Initialize();
+                DataReadyAtInitialize = Data.Initialized;
+            }
+
+        }
+
+        public class SharedDataLogic : Logic
+        {
+            [TypeOInject]
+            public IDataContract Data { get; private set; }
+            public bool DataReadyAtInitialize { get; private set; }
+            protected override void Initialize() => DataReadyAtInitialize = ((TestEntityData)Data).Initialized;
+            protected override void Cleanup() { }
+            public override void Update(double dt) { }
+        }
+
+        public class OwnedDataLogic : Logic
+        {
+            [TypeOInject]
+            private Context Runtime { get; set; }
+            [TypeOInject]
+            public TestEntityData Data { get; private set; }
+            protected override void Initialize() { }
+            protected override void Cleanup() => Runtime.DestroyObject(Data);
+            public override void Update(double dt) { }
+        }
+
+        public class UnmanagedDataLogic : Logic
+        {
+            [TypeOInject]
+            public TestEntityData Data { get; private set; }
+            protected override void Initialize() { }
+            protected override void Cleanup() { }
+            public override void Update(double dt) { }
+        }
+
+        public class ManualDataOwnerBase : Entity
+        {
+            private TestEntityData CurrentData { get; set; }
+            public IDisposable Unrelated => throw new InvalidOperationException("Unrelated getter was called");
+            public UnrelatedData OtherData => throw new InvalidOperationException("Unrelated data getter was called");
+            public void SetData(TestEntityData data) => CurrentData = data;
+        }
+
+        public sealed class UnrelatedData : EntityData
+        {
+            protected override void Initialize() { }
+        }
+
+        public class ManualDataOwner : ManualDataOwnerBase { }
+
+        public class UnmanagedDataOwner : Entity
+        {
+            [TypeOInject]
+            public TestEntityData Data { get; private set; }
+        }
+
+        public class ThrowingCleanupData : EntityData
+        {
+            protected override void Initialize() { }
+            protected override void Cleanup() => throw new InvalidOperationException("data cleanup failed");
+        }
+
+        public class OwnerWithThrowingCleanup : TypeOObject
+        {
+            [TypeOInject]
+            public ThrowingCleanupData Data { get; private set; }
+            protected override void Initialize() { }
+            protected override void Cleanup() { }
+        }
+
+        public class DataNode : EntityData
+        {
+            public DataNode Next { get; set; }
+            public int CleanupCount { get; private set; }
+            protected override void Initialize() { }
+            protected override void Cleanup() => CleanupCount++;
+        }
+
+        public class DataGraphOwner : TypeOObject
+        {
+            private DataNode Head { get; set; }
+            public DataNode Alias => Head;
+            public void SetHead(DataNode head) => Head = head;
+            protected override void Initialize() { }
+            protected override void Cleanup() { }
+        }
+
+        public class FailingSharedDataLogic : Logic
+        {
+            [TypeOInject]
+            public IDataContract Data { get; private set; }
+            protected override void Initialize() => throw new InvalidOperationException("logic failed");
+            protected override void Cleanup() { }
+            public override void Update(double dt) { }
+        }
+
+        public class InvalidDataOwner : TypeOObject, IHasParent
+        {
+            [TypeOInject]
+            public TestEntityData Data { get; private set; }
+            public TypeOObject Parent { get; set; }
+            protected override void Initialize() => throw new InvalidOperationException("owner failed");
+            protected override void Cleanup() { }
+        }
+
+        public class CircularData : EntityData
+        {
+            [TypeOInject]
+            public CircularData Data { get; private set; }
+            protected override void Initialize() { }
+        }
+
+        public class DuplicateDataOwner : Entity
+        {
+            [TypeOInject]
+            public TestEntityData First { get; private set; }
+            [TypeOInject]
+            public TestEntityData Second { get; private set; }
+        }
+
+        public class OptionalEntityData : TypeOObject
+        {
+            [TypeOInject(Optional = true)]
+            public EntityData Data { get; private set; }
+            protected override void Initialize() { }
+            protected override void Cleanup() { }
+        }
+
+        [Fact]
+        public void Inject_EntityDataIsInitializedPerOwnerAndSharedWithLogic()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var context = typeO.Context;
+            var scene = context.Game.Scenes.CreateScene<InjectionScene>();
+            var first = scene.Entities.Create<DataOwner>();
+            var second = scene.Entities.Create<DataOwner>();
+            var logic = first.Logics.Create<SharedDataLogic>(pushToUpdateLoop: false);
+            var data = first.Data;
+
+            Assert.True(first.DataReadyAtInitialize);
+            Assert.True(logic.DataReadyAtInitialize);
+            Assert.Same(first, data.Entity);
+            Assert.Same(context, data.Runtime);
+            Assert.Same(data, logic.Data);
+            Assert.NotSame(data, second.Data);
+            Assert.Equal(1, data.InitializeCount);
+            Assert.Contains(data, context.ListAllTypeOObjects());
+            Assert.Throws<InvalidOperationException>(() => context.InitializeObject(first));
+            Assert.True(data.Initialized);
+            Assert.Contains(first, context.ListAllTypeOObjects());
+
+            first.Logics.Destroy(logic);
+            Assert.True(data.Initialized);
+            Assert.Equal(0, data.CleanupCount);
+            first.Remove();
+            scene.Entities.ProcessRemovals();
+            Assert.False(data.Initialized);
+            Assert.Equal(1, data.CleanupCount);
+            Assert.DoesNotContain(data, context.ListAllTypeOObjects());
+            Assert.True(second.Data.Initialized);
+        }
+
+        [Fact]
+        public void Inject_LogicWithoutOwnerDataCreatesAndCleansUpItsOwnData()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var context = typeO.Context;
+            var owner = context.Game.Scenes.CreateScene<InjectionScene>().Entities.Create<Entity>();
+            var logic = owner.Logics.Create<OwnedDataLogic>(pushToUpdateLoop: false);
+            var data = logic.Data;
+
+            Assert.Same(owner, data.Entity);
+            Assert.True(data.Initialized);
+            owner.Logics.Destroy(logic);
+            Assert.False(data.Initialized);
+            Assert.Equal(1, data.CleanupCount);
+            Assert.DoesNotContain(data, context.ListAllTypeOObjects());
+
+            var otherData = owner.Logics.Create<OwnedDataLogic>(pushToUpdateLoop: false).Data;
+            owner.Remove();
+            context.Game.Scenes.GetScene<InjectionScene>().Entities.ProcessRemovals();
+            Assert.False(otherData.Initialized);
+            Assert.Equal(1, otherData.CleanupCount);
+            Assert.DoesNotContain(otherData, context.ListAllTypeOObjects());
+        }
+
+        [Fact]
+        public void Inject_LogicRejectsAmbiguousOwnerData()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var owner = typeO.Context.Game.Scenes.CreateScene<InjectionScene>().Entities.Create<DuplicateDataOwner>();
+
+            var error = Assert.Throws<InvalidOperationException>(() => owner.Logics.Create<SharedDataLogic>());
+
+            Assert.Contains("more than one", error.Message);
+            Assert.True(owner.First.Initialized);
+            Assert.True(owner.Second.Initialized);
+        }
+
+        [Fact]
+        public void DestroyObject_DoesNotAutomaticallyCleanLogicData()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var context = typeO.Context;
+            var owner = context.Game.Scenes.CreateScene<InjectionScene>().Entities.Create<Entity>();
+            var logic = owner.Logics.Create<UnmanagedDataLogic>(pushToUpdateLoop: false);
+            var data = logic.Data;
+
+            owner.Logics.Destroy(logic);
+
+            Assert.True(data.Initialized);
+            Assert.Contains(data, context.ListAllTypeOObjects());
+            context.DestroyObject(data);
+            Assert.False(data.Initialized);
+            Assert.DoesNotContain(data, context.ListAllTypeOObjects());
+        }
+
+        [Fact]
+        public void Inject_LogicUsesCurrentPrivateInheritedDataProperty()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var context = typeO.Context;
+            var owner = context.Game.Scenes.CreateScene<InjectionScene>().Entities.Create<ManualDataOwner>();
+            var first = new TestEntityData();
+            var second = new TestEntityData();
+            context.InitializeObject(first, owner);
+            context.InitializeObject(second, owner);
+            owner.SetData(first);
+
+            var firstLogic = owner.Logics.Create<SharedDataLogic>(pushToUpdateLoop: false);
+            owner.SetData(second);
+            var secondLogic = owner.Logics.Create<SharedDataLogic>(pushToUpdateLoop: false);
+
+            Assert.Same(first, firstLogic.Data);
+            Assert.Same(second, secondLogic.Data);
+            owner.Logics.Destroy(firstLogic);
+            owner.Logics.Destroy(secondLogic);
+            Assert.True(first.Initialized);
+            Assert.True(second.Initialized);
+            context.DestroyObject(first);
+            context.DestroyObject(second);
+        }
+
+        [Fact]
+        public void DestroyObject_CleansUpAndUnregistersOwnerData()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var context = typeO.Context;
+            var scene = context.Game.Scenes.CreateScene<InjectionScene>();
+            var owner = scene.Entities.Create<UnmanagedDataOwner>();
+            var data = owner.Data;
+
+            owner.Remove();
+            scene.Entities.ProcessRemovals();
+
+            Assert.False(data.Initialized);
+            Assert.Equal(1, data.CleanupCount);
+            Assert.DoesNotContain(data, context.ListAllTypeOObjects());
+        }
+
+        [Fact]
+        public void DestroyObject_CleansPrivateNestedAndRepeatedDataOnce()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var context = typeO.Context;
+            var owner = new DataGraphOwner();
+            var first = new DataNode();
+            var second = new DataNode();
+            context.InitializeObject(owner);
+            context.InitializeObject(first);
+            context.InitializeObject(second);
+            owner.SetHead(first);
+            first.Next = second;
+            second.Next = first;
+
+            context.DestroyObject(owner);
+
+            Assert.Equal(1, first.CleanupCount);
+            Assert.Equal(1, second.CleanupCount);
+            Assert.DoesNotContain(first, context.ListAllTypeOObjects());
+            Assert.DoesNotContain(second, context.ListAllTypeOObjects());
+        }
+
+        [Fact]
+        public void DestroyObject_RejectsDataFromAnotherContext()
+        {
+            var first = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            var second = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            first.Start();
+            second.Start();
+            var data = new DataNode();
+            first.Context.InitializeObject(data);
+
+            var error = Assert.Throws<InvalidOperationException>(() => second.Context.DestroyObject(data));
+
+            Assert.Contains("not registered in this context", error.Message);
+            Assert.True(data.Initialized);
+            first.Context.DestroyObject(data);
+        }
+
+        [Fact]
+        public void Inject_FailedLogicDoesNotCleanUpSharedData()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var context = typeO.Context;
+            var owner = context.Game.Scenes.CreateScene<InjectionScene>().Entities.Create<DataOwner>();
+
+            var error = Assert.Throws<InvalidOperationException>(() => owner.Logics.Create<FailingSharedDataLogic>());
+
+            Assert.Equal("logic failed", error.Message);
+            Assert.True(owner.Data.Initialized);
+            Assert.Equal(0, owner.Data.CleanupCount);
+            Assert.Contains(owner.Data, context.ListAllTypeOObjects());
+        }
+
+        [Fact]
+        public void Inject_OptionalAbstractEntityDataCanBeMissing()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var obj = new OptionalEntityData();
+
+            typeO.Context.InitializeObject(obj);
+
+            Assert.True(obj.Initialized);
+            Assert.Null(obj.Data);
+        }
+
+        [Fact]
+        public void Inject_OwnerInitializationFailureDoesNotRollBackCreatedData()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var context = typeO.Context;
+            var owner = context.Game.Scenes.CreateScene<InjectionScene>().Entities.Create<Entity>();
+            var obj = new InvalidDataOwner { Parent = owner };
+
+            var error = Assert.Throws<InvalidOperationException>(() => context.InitializeObject(obj, owner));
+
+            Assert.Equal("owner failed", error.Message);
+            Assert.True(obj.Data.Initialized);
+            Assert.Equal(0, obj.Data.CleanupCount);
+            Assert.Contains(obj.Data, context.ListAllTypeOObjects());
+            Assert.Contains(obj, context.ListAllTypeOObjects());
+            context.DestroyObject(obj);
+            Assert.False(obj.Data.Initialized);
+            Assert.Equal(1, obj.Data.CleanupCount);
+            Assert.DoesNotContain(obj.Data, context.ListAllTypeOObjects());
+            Assert.DoesNotContain(obj, context.ListAllTypeOObjects());
+        }
+
+        [Fact]
+        public void Inject_CircularEntityDataFailsExplicitly()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var obj = new RequiredInjection<CircularData>();
+
+            var error = Assert.Throws<InvalidOperationException>(() => typeO.Context.InitializeObject(obj));
+
+            Assert.Contains("circular entity data dependency", error.Message);
+            Assert.DoesNotContain(typeO.Context.ListAllTypeOObjects(), value => value is CircularData);
+        }
+
+        [Fact]
+        public void DestroyObject_ReportsDataCleanupFailure()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var owner = new OwnerWithThrowingCleanup();
+            typeO.Context.InitializeObject(owner);
+
+            var error = Assert.Throws<InvalidOperationException>(() => typeO.Context.DestroyObject(owner));
+
+            Assert.Equal("data cleanup failed", error.Message);
+            Assert.True(owner.Data.Initialized);
+            Assert.Contains(owner.Data, typeO.Context.ListAllTypeOObjects());
+        }
+
         [Theory]
         [InlineData("entity")]
         [InlineData("list")]
