@@ -55,6 +55,8 @@ namespace TypeOEngine.Typedeaf.Core
             /// <summary>Cleans up the logic manager.</summary>
             protected override void Cleanup()
             {
+                foreach (var logic in Logics.ToList())
+                    Destroy(logic);
             }
 
             /// <summary>
@@ -67,11 +69,29 @@ namespace TypeOEngine.Typedeaf.Core
             /// <see langword="true"/>.</param>
             /// <returns>A new instance of the specified logic type, initialized with the provided options and added to the
             /// update loop if specified.</returns>
-            public L Create<L>(LogicOption<L> option = null, bool pushToUpdateLoop = true) where L : Logic, new()
+            /// <param name="id">An optional stable identifier for the logic.</param>
+            public L Create<L>(LogicOption<L> option = null, bool pushToUpdateLoop = true, string id = null) where L : Logic, new()
             {
-                var logic = Context.CreateLogic<L>(Parent, pushToUpdateLoop ? UpdateLoop : null, option);
+                var logic = Context.CreateLogic<L>(Parent, pushToUpdateLoop ? UpdateLoop : null, option, id);
                 Logics.Add(logic);
                 return logic;
+            }
+
+            /// <summary>Creates and initializes a logic instance of a runtime type.</summary>
+            /// <param name="type">A concrete logic type with a parameterless constructor.</param>
+            /// <param name="id">An optional stable identifier for the logic.</param>
+            /// <param name="pushToUpdateLoop">Whether to register the logic for updates.</param>
+            public Logic Create(Type type, string id = null, bool pushToUpdateLoop = true)
+            {
+                var logic = Context.CreateLogic(type, Parent, pushToUpdateLoop ? UpdateLoop : null, id);
+                Logics.Add(logic);
+                return logic;
+            }
+
+            /// <summary>Gets a logic by its full parent path and identifier.</summary>
+            public L GetLogicByID<L>(string id) where L : Logic
+            {
+                return Context.GetTypeOObjectByID<L>(id);
             }
 
             /// <summary>

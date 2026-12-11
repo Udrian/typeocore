@@ -6,6 +6,73 @@ namespace TypeOCoreTest;
 
 public class SceneManagerTests
 {
+    public sealed class TrackingLogic : Logic
+    {
+        public int UpdateCount { get; private set; }
+        public int CleanupCount { get; private set; }
+        public bool ParentReady { get; private set; }
+        protected override void Initialize() => ParentReady = Parent != null;
+        protected override void Cleanup() => CleanupCount++;
+        public override void Update(double dt) => UpdateCount++;
+    }
+
+    public sealed class LogicEntity : TypeOEngine.Typedeaf.Core.Entities.Entity
+    {
+        protected override void Initialize() => base.Initialize();
+        protected override void Cleanup() => base.Cleanup();
+    }
+
+    public sealed class LogicTestGame : Game
+    {
+        protected override void Initialize()
+        {
+            base.Initialize();
+            var context = ((TypeOEngine.Typedeaf.Core.Engine.Interfaces.IHasContext)this).Context;
+            var scene = Scenes.SetScene<FirstScene>();
+            var entity = scene.Entities.Create<LogicEntity>("actor");
+            var sceneLogic = scene.Logics.Create<TrackingLogic>(id: "movement");
+            var entityLogic = (TrackingLogic)entity.Logics.Create(typeof(TrackingLogic), "movement");
+            var detached = entity.Logics.Create<TrackingLogic>(pushToUpdateLoop: false, id: "detached");
+
+            Assert.Same(scene, sceneLogic.Parent);
+            Assert.Same(entity, entityLogic.Parent);
+            Assert.True(sceneLogic.ParentReady);
+            Assert.True(entityLogic.ParentReady);
+            Assert.Same(sceneLogic, scene.Logics.GetLogicByID<TrackingLogic>(scene.ID + "/movement"));
+            Assert.Same(entityLogic, context.GetTypeOObjectByID<TrackingLogic>(scene.ID + "/actor/movement"));
+            scene.UpdateLoop.Update(0);
+            scene.UpdateLoop.Update(0.1);
+            entityLogic.Pause = true;
+            scene.UpdateLoop.Update(0.1);
+            Assert.Equal(2, sceneLogic.UpdateCount);
+            Assert.Equal(1, entityLogic.UpdateCount);
+            Assert.Equal(0, detached.UpdateCount);
+            entity.Logics.Destroy(detached);
+            Assert.Equal(1, detached.CleanupCount);
+            Assert.False(detached.Initialized);
+            entity.Remove();
+            scene.Entities.ProcessRemovals();
+            Assert.Equal(1, entityLogic.CleanupCount);
+            Assert.DoesNotContain(entityLogic, context.ListAllTypeOObjects());
+            Assert.Empty(entity.Logics.Get<TrackingLogic>());
+            scene.Logics.Destroy(sceneLogic);
+            Assert.DoesNotContain(sceneLogic, context.ListAllTypeOObjects());
+            Assert.Throws<ArgumentException>(() => scene.Logics.Create(typeof(Logic)));
+            Exit();
+        }
+
+        protected override void Cleanup() => base.Cleanup();
+        public override void Update(double dt) { }
+        public override void Draw() { }
+    }
+
+    [Fact]
+    public void LogicCreation_PreservesIdsParentUpdatesAndCleanup()
+    {
+        var typeO = Assert.IsType<TypeO>(TypeO.Create<LogicTestGame>("logic-test"));
+        typeO.Start();
+    }
+
     public sealed class SceneTestGame : Game
     {
         public FirstScene First { get; private set; }

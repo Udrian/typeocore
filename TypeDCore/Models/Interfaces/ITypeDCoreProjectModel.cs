@@ -26,6 +26,10 @@ namespace TypeDCore.Models.Interfaces
         public Component CreateDrawable(Project project, string className, string @namespace, Component parentComponent, string icon = null);
         /// <summary>Creates a drawable with its custom properties.</summary>
         public Component CreateDrawable(Project project, string className, string @namespace, Component parentComponent, string icon, List<CustomProperty> customProperties);
+        /// <summary>Creates a logic component type in a project.</summary>
+        public Component CreateLogic(Project project, string className, string @namespace, Component parentComponent, string icon = null);
+        /// <summary>Creates a logic component with its custom properties.</summary>
+        public Component CreateLogic(Project project, string className, string @namespace, Component parentComponent, string icon, List<CustomProperty> customProperties);
         /// <summary>
         /// Sets the game's StartingScene property to the scene, adding the scene to the game when it is not already a child.
         /// </summary>

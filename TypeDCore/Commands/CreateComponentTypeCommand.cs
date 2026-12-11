@@ -59,6 +59,11 @@ namespace TypeDCore.Commands
                 kind = "drawable";
                 createBase = custom => model.CreateDrawable(parameter.Project, options.Name, options.Namespace, options.ParentComponent, options.Icon, custom);
             }
+            else if (options.BaseType == typeof(Logic).FullName)
+            {
+                kind = "logic";
+                createBase = custom => model.CreateLogic(parameter.Project, options.Name, options.Namespace, options.ParentComponent, options.Icon, custom);
+            }
             else
             {
                 throw new InvalidOperationException($"Unsupported component root type '{options.BaseType}'.");

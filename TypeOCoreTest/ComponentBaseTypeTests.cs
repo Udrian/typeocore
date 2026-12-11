@@ -54,6 +54,60 @@ public class ComponentBaseTypeTests
     private const string DrawStackName = "TypeOEngine.Typedeaf.Core.Engine.DrawStack";
 
     [Fact]
+    public void LogicChildren_AreAllowedOnlyUnderGamesEntitiesAndScenes()
+    {
+        var logic = Derive("Movement", CoreComponent.LogicComponent());
+        logic.Template = new LogicComponentTemplate();
+        foreach (var parent in new[] { CoreComponent.EntityComponent(), CoreComponent.SceneComponent(),
+            Derive("Actor", CoreComponent.EntityComponent()), Derive("Level", CoreComponent.SceneComponent()) })
+        {
+            parent.Template ??= parent.RootBaseComponent.Template;
+            Assert.True(new FilterHelperProbe(parent).Accepts(logic));
+            Assert.True(parent.Template.CanAddChild(logic));
+        }
+        var game = CoreComponent.GameComponent();
+        var gameFilter = new FilterHelper();
+        game.Template.ChildrenFilter(gameFilter);
+        Assert.False(gameFilter.Filter(logic.RootBaseComponent.FullName));
+        Assert.True(game.Template.CanAddChild(logic));
+
+        foreach (var parent in new[] { CoreComponent.DrawableComponent(),
+            CoreComponent.WindowComponent(), CoreComponent.DrawStackComponent(), CoreComponent.LogicComponent(), logic })
+        {
+            Assert.False(new FilterHelperProbe(parent).Accepts(logic));
+            Assert.False(parent.Template.CanAddChild(logic));
+        }
+
+        Assert.False(logic.Template.CanHaveChildren);
+        Assert.False(logic.Template.CanAddChild(CoreComponent.EntityComponent()));
+    }
+
+    [Fact]
+    public void LogicChildren_GenerateNestedOverridesAndRemoval()
+    {
+        var scene = Derive("Level", CoreComponent.SceneComponent());
+        var entity = Child("Actor", CoreComponent.EntityComponent(), false);
+        var changed = Child("Movement", CoreComponent.LogicComponent(), true);
+        changed.Properties.Add(new Property { Name = "Pause", Type = typeof(bool), Value = true });
+        var removed = Child("OldMovement", CoreComponent.LogicComponent(), false);
+        removed.Removed = true;
+        var added = Child("NewMovement", CoreComponent.LogicComponent(), true);
+        entity.Children.AddRange(new[] { changed, removed, added });
+        entity.DefinitionChildren.AddRange(new[] { changed, removed });
+        scene.Children.Add(entity);
+
+        var output = GenerateSceneCode(scene);
+
+        Assert.Contains("child0.Logics.GetLogicByID<Game.Movement>", output);
+        Assert.Contains("child1.Pause = true;", output);
+        Assert.Contains("child0.Logics.GetLogicByID<Game.OldMovement>", output);
+        Assert.Contains("if (child2 != null) child0.Logics.Destroy(child2);", output);
+        Assert.Contains($"child0.Logics.Create<Game.NewMovement>(id: \"{added.ID}\");", output);
+        Assert.Contains("NewMovement = child3;", output);
+        Assert.DoesNotContain("public Game.Movement Movement", output);
+    }
+
+    [Fact]
     public void AddPropertyGroups_IncludeComponentPropertiesAndCustomPropertiesAcrossTheTree()
     {
         var baseComponent = new Component();

@@ -185,6 +185,7 @@ namespace TypeDCore
             // Data
             ComponentProvider.AddBaseTypeComponent(CoreComponent.EntityComponent());
             ComponentProvider.AddBaseTypeComponent(CoreComponent.SceneComponent());
+            ComponentProvider.AddBaseTypeComponent(CoreComponent.LogicComponent());
             ComponentProvider.AddBaseTypeComponent(CoreComponent.DrawableComponent());
             ComponentProvider.AddBaseTypeComponent(CoreComponent.GameComponent());
             ComponentProvider.AddBaseTypeComponent(CoreComponent.WindowComponent());
@@ -253,6 +254,7 @@ namespace TypeDCore
             // Data
             ComponentProvider.RemoveBaseTypeComponent(CoreComponent.EntityComponent());
             ComponentProvider.RemoveBaseTypeComponent(CoreComponent.SceneComponent());
+            ComponentProvider.RemoveBaseTypeComponent(CoreComponent.LogicComponent());
             ComponentProvider.RemoveBaseTypeComponent(CoreComponent.DrawableComponent());
             ComponentProvider.RemoveBaseTypeComponent(CoreComponent.GameComponent());
             ComponentProvider.RemoveBaseTypeComponent(CoreComponent.WindowComponent());

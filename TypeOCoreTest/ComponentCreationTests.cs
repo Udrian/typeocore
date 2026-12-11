@@ -30,6 +30,63 @@ namespace TypeOCoreTest;
 public class ComponentCreationTests
 {
     [Fact]
+    public void LogicCreation_OffersLogicRootAndDefaultNamespace()
+    {
+        var root = CoreComponent.LogicComponent();
+        var type = typeof(CoreComponent).Assembly.GetType("TypeDCore.ViewModel.Dialogs.Project.CreateComponentTypeViewModel", true);
+        var view = Activator.CreateInstance(type, new object[] { null, MakeProject(), null, root });
+
+        Assert.Equal(root.FullName, ((Component)type.GetProperty("SelectedRoot").GetValue(view)).FullName);
+        Assert.Equal("Game.Logics", type.GetProperty("ComponentNamespace").GetValue(view));
+        var derived = new Component { BaseInheritedComponent = root };
+        Assert.Equal("logic.png", derived.ResolvedIcon);
+        derived.Icon = "custom.png";
+        Assert.Equal("custom.png", derived.ResolvedIcon);
+        type.GetProperty("ComponentName").SetValue(view, "Movement");
+        Assert.True((bool)type.GetMethod("Validate").Invoke(view, null));
+    }
+
+    [Fact]
+    public void LogicCode_GeneratesCompilableBaseDerivedAndChildLogic()
+    {
+        var logic = new Component { Namespace = "Game", ClassName = "Movement", BaseInheritedComponent = CoreComponent.LogicComponent() };
+        logic.Properties.Add(new Property { Name = "Pause", Type = typeof(bool), Value = true });
+        var derived = new Component { Namespace = "Game", ClassName = "FastMovement", BaseInheritedComponent = logic };
+        var actor = new Component { Namespace = "Game", ClassName = "Actor", BaseInheritedComponent = CoreComponent.EntityComponent() };
+        var child = new Component { Namespace = derived.Namespace, ClassName = derived.ClassName, BaseInheritedComponent = derived, Public = true };
+        actor.Children.Add(child);
+        var scene = new Component { Namespace = "Game", ClassName = "Level", BaseInheritedComponent = CoreComponent.SceneComponent() };
+        scene.Children.Add(new Component { Namespace = logic.Namespace, ClassName = logic.ClassName, BaseInheritedComponent = logic, Public = true });
+        var (source, generated) = new TestLogicCode(logic).GenerateForTest();
+        var (derivedSource, derivedGenerated) = new TestLogicCode(derived).GenerateForTest();
+        var (actorSource, actorGenerated) = new TestEntityCode(actor).GenerateForTest();
+        var (sceneSource, sceneGenerated) = new TestSceneCode(scene).GenerateForTest();
+
+        Assert.Contains("public override void Update(double dt)", source);
+        Assert.DoesNotContain("base.Update(dt);", source);
+        Assert.Contains("base.Update(dt);", derivedSource);
+        Assert.DoesNotContain("base.Initialize();", generated);
+        Assert.Contains("Pause = true;", generated);
+        Assert.Contains("InternalInitialize();", generated);
+        Assert.Contains("base.Initialize();", derivedGenerated);
+        Assert.DoesNotContain("InternalInitialize();", derivedGenerated);
+        Assert.Contains($"this.Logics.Create<Game.FastMovement>(id: \"{child.ID}\");", actorGenerated);
+        Assert.Contains("public Game.FastMovement FastMovement", actorGenerated);
+        Assert.Contains("this.Logics.Create<Game.Movement>(id:", sceneGenerated);
+
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+            .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path))
+            .Append(MetadataReference.CreateFromFile(typeof(TypeOEngine.Typedeaf.Core.Logic).Assembly.Location));
+        var compilation = CSharpCompilation.Create("GeneratedLogicCompatibility",
+            new[] { source, generated, derivedSource, derivedGenerated, actorSource, actorGenerated, sceneSource, sceneGenerated }
+                .Select(text => CSharpSyntaxTree.ParseText(text)),
+            references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assembly = new MemoryStream();
+        var result = compilation.Emit(assembly);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+    }
+
+    [Fact]
     public void EditComponent_LoadsExistingFieldsAndRejectsInheritanceCycles()
     {
         var root = CoreComponent.EntityComponent();
@@ -252,10 +309,12 @@ public class ComponentCreationTests
         Assert.DoesNotContain("int Health", generated);
     }
 
-    [Fact]
-    public async Task Creation_PassesTypedDraftsToHookAndRecreatesThemOnRedo()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Creation_PassesTypedDraftsToHookAndRecreatesThemOnRedo(bool logic)
     {
-        var root = CoreComponent.EntityComponent();
+        var root = logic ? CoreComponent.LogicComponent() : CoreComponent.EntityComponent();
         var vector = new Vec2(3.5, -2);
         var property = new CustomProperty { Name = "Offset", TypeName = typeof(Vec2).FullName, DefaultValue = vector, Group = "Stats" };
         var secret = new CustomProperty { Name = "Secret", TypeName = typeof(int).FullName, DefaultValue = 42, Access = CustomPropertyAccess.Private };
@@ -528,7 +587,7 @@ public class ComponentCreationTests
         object Get(string name) => type.GetProperty(name).GetValue(viewModel);
         void Set(string name, object value) => type.GetProperty(name).SetValue(viewModel, value);
         var roots = ((IEnumerable<Component>)Get("RootTypes")).ToList();
-        Assert.Equal(new[] { "Entity", "Scene", "Drawable" }, roots.Select(root => root.ClassName));
+        Assert.Equal(new[] { "Entity", "Scene", "Drawable", "Logic" }, roots.Select(root => root.ClassName));
         Assert.Equal("Game.Entities", Get("ComponentNamespace"));
         Assert.Equal(true, Get("ComponentUpdatable"));
         Assert.Equal(true, Get("ComponentDrawable"));
@@ -940,6 +999,8 @@ public class ComponentCreationTests
     [InlineData("Entity", "CreateEntity", true, false, true)]
     [InlineData("Scene", "CreateScene", false, false, true)]
     [InlineData("Drawable", "CreateDrawable", true, false, true)]
+    [InlineData("Logic", "CreateLogic", true, false, true)]
+    [InlineData("Logic", "CreateLogic", true, true, true)]
     [InlineData("Entity", "CreateEntity", true, false, false)]
     [InlineData("Entity", "CreateEntity", true, true, true)]
     [InlineData("Drawable", "CreateDrawable", true, true, true)]
@@ -947,7 +1008,8 @@ public class ComponentCreationTests
     {
         var initial = CoreComponent.EntityComponent();
         var root = selected == "Scene" ? CoreComponent.SceneComponent()
-            : selected == "Drawable" ? CoreComponent.DrawableComponent() : initial;
+            : selected == "Drawable" ? CoreComponent.DrawableComponent()
+            : selected == "Logic" ? CoreComponent.LogicComponent() : initial;
         var options = new ComponentCreationOptions
         {
             Name = "Example", Namespace = "Custom", ParentComponent = root, BaseType = root.FullName,
@@ -1041,6 +1103,52 @@ public class ComponentCreationTests
         Assert.True(history.Redo());
         Assert.Equal(new[] { method, "Delete", method }, calls);
         Assert.Equal(firesHook ? 1 : 0, hookCount);
+    }
+
+    [Fact]
+    public void LogicProjectModel_ForwardsCreationDataToComponentProvider()
+    {
+        var project = MakeProject();
+        var root = CoreComponent.LogicComponent();
+        var parent = new Component { ClassName = "BaseLogic", Namespace = "Game", BaseInheritedComponent = root };
+        var properties = new List<CustomProperty> { new() { Name = "Speed", TypeName = typeof(int).FullName, DefaultValue = 5 } };
+        var created = new Component { ClassName = "Movement", Namespace = "Game.Logics", BaseInheritedComponent = parent };
+        var template = new LogicComponentTemplate();
+        typeof(TypeD.Components.ComponentTemplate).GetProperty(nameof(TypeD.Components.ComponentTemplate.Component))
+            .SetValue(template, created);
+        var provider = DispatchProxy.Create<IComponentProvider, CallbackProxy>();
+        ((CallbackProxy)provider).Callback = (method, args) =>
+        {
+            Assert.Equal(nameof(IComponentProvider.Create), method.Name);
+            Assert.Same(project, args[0]);
+            Assert.Equal("Movement", args[1]);
+            Assert.Equal("Game.Logics", args[2]);
+            Assert.Same(parent, args[3]);
+            Assert.Null(args[4]);
+            Assert.Equal("logic.png", args[5]);
+            Assert.Same(properties, args[6]);
+            return template;
+        };
+        var projects = DispatchProxy.Create<IProjectModel, CallbackProxy>();
+        ((CallbackProxy)projects).Callback = (method, args) =>
+        {
+            Assert.Equal(nameof(IProjectModel.TransformNamespaceString), method.Name);
+            Assert.Equal("Logics", args[1]);
+            return "Game.Logics";
+        };
+        var resources = DispatchProxy.Create<IResourceModel, CallbackProxy>();
+        ((CallbackProxy)resources).Callback = (method, args) =>
+        {
+            var service = method.GetGenericArguments()[0];
+            if (service == typeof(IComponentProvider)) return provider;
+            if (service == typeof(IProjectModel)) return projects;
+            return null;
+        };
+        var modelType = typeof(CoreComponent).Assembly.GetType("TypeDCore.Models.TypeDCoreProjectModel", true);
+        var model = (ITypeDCoreProjectModel)Activator.CreateInstance(modelType);
+        model.Init(resources);
+
+        Assert.Same(created, model.CreateLogic(project, "Movement", "Logics", parent, "logic.png", properties));
     }
 
     [Fact]
@@ -1186,6 +1294,19 @@ public class ComponentCreationTests
             InitTypeDClass();
             Writer.TargetFile = BaseFile;
             InitClass();
+            Generate();
+            return (BaseFile.Output.ToString(), TypeDFile.Output.ToString());
+        }
+    }
+
+    private sealed class TestLogicCode(Component component) : TypeDCore.Code.Logic.LogicCode(component)
+    {
+        public (string Source, string Generated) GenerateForTest()
+        {
+            Writer.TargetFile = BaseFile;
+            InitClass();
+            Writer.TargetFile = TypeDFile;
+            InitTypeDClass();
             Generate();
             return (BaseFile.Output.ToString(), TypeDFile.Output.ToString());
         }

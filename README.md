@@ -1,5 +1,19 @@
 # typeocore
 
+## Logic components
+
+Select Logic when creating a component type in TypeDitor. Logic components derive
+from `TypeOEngine.Typedeaf.Core.Logic`, can be children of Entities, Scenes or the Game
+(including derived types), and cannot have children themselves.
+Implement `Update(double dt)`, `InternalInitialize()` and `Cleanup()` in the
+editable source file. Derived logic types call their base lifecycle methods.
+Designer-managed initialization applies properties in the generated partial file.
+
+Child logic is created through the parent's `Logics` manager and the context's
+`CreateLogic` path, with stable component IDs. Public logic children are exposed
+as generated properties, and inherited logic children support property overrides
+and removal. `Pause` skips updates without removing the logic.
+
 ## Scene lifecycle
 
 `SceneManager.CreateScene` creates and initializes a scene immediately, without

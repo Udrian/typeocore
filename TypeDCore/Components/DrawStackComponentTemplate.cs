@@ -1,5 +1,6 @@
 using TypeD.Components;
 using TypeD.Helpers;
+using TypeD.Models.Data;
 using TypeDCore.Code.DrawStack;
 using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
@@ -11,6 +12,12 @@ namespace TypeDCore.Components
     /// </summary>
     public class DrawStackComponentTemplate : ComponentTemplate<DrawStackCode>
     {
+        /// <inheritdoc/>
+        public override bool CanAddChild(Component child)
+        {
+            return !child.IsBasedOn(typeof(TypeOEngine.Typedeaf.Core.Logic)) && base.CanAddChild(child);
+        }
+
         /// <summary>
         /// A draw stack accepts entities and drawables.
         /// </summary>

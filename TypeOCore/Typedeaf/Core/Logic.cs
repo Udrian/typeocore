@@ -1,4 +1,5 @@
-﻿using TypeOEngine.Typedeaf.Core.Engine;
+﻿using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Interfaces;
@@ -21,6 +22,7 @@ namespace TypeOEngine.Typedeaf.Core
         /// <summary>
         /// Gets or sets a value indicating whether the operation is paused.
         /// </summary>
+        [TypeOProperty]
         public bool Pause { get; set; }
 
         /// <summary>

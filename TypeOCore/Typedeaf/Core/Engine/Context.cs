@@ -722,23 +722,29 @@ namespace TypeOEngine.Typedeaf.Core
                 DestroyObject(drawable);
             }
 
-            internal L CreateLogic<L>(TypeOObject obj, UpdateLoop updateLoop, LogicOption<L> option) where L : Logic, new()
+            internal L CreateLogic<L>(TypeOObject obj, UpdateLoop updateLoop, LogicOption<L> option, string id = null) where L : Logic, new()
             {
                 Logger.Log(LogLevel.Ludacris, $"Creating Logic of type '{typeof(L).FullName}' into {obj.GetType().FullName}");
 
-                var logic = new L()
-                {
-                    Parent = obj
-                };
+                return (L)CreateLogic(new L(), obj, updateLoop, id, logic => option?.Create((L)logic));
+            }
 
+            internal Logic CreateLogic(Type type, TypeOObject obj, UpdateLoop updateLoop, string id = null)
+            {
+                ArgumentNullException.ThrowIfNull(type);
+                if (!typeof(Logic).IsAssignableFrom(type) || type.IsAbstract)
+                    throw new ArgumentException("The type must be a concrete Logic type.", nameof(type));
+                Logger.Log(LogLevel.Ludacris, $"Creating Logic of type '{type.FullName}' into {obj.GetType().FullName}");
+                return CreateLogic((Logic)Activator.CreateInstance(type), obj, updateLoop, id);
+            }
+
+            private Logic CreateLogic(Logic logic, TypeOObject obj, UpdateLoop updateLoop, string id, Action<Logic> configure = null)
+            {
+                logic.Parent = obj;
+                logic.ID = id;
                 InitializeObject(logic, obj);
-                option?.Create(logic);
-
-                if (updateLoop != null)
-                {
-                    updateLoop.Push(logic);
-                }
-
+                configure?.Invoke(logic);
+                updateLoop?.Push(logic);
                 return logic;
             }
 
@@ -747,8 +753,8 @@ namespace TypeOEngine.Typedeaf.Core
                 if (updateLoop != null)
                 {
                     updateLoop.Pop(logic);
-                    logic.DoCleanup();
                 }
+                logic.DoCleanup();
                 DestroyObject(logic);
             }
 

@@ -30,6 +30,7 @@ namespace TypeDCore.Components
         {
             filter.Exclude += $"{typeof(Drawable).FullName};";
             filter.Exclude += $"{typeof(Entity).FullName};";
+            filter.Include += $"{typeof(Logic).FullName};";
             filter.Include += $"{typeof(Scene).FullName};";
             filter.Include += $"{typeof(Window).FullName};";
             // The move, paste and drop rules only look at Filters
