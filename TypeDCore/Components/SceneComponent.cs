@@ -1,4 +1,4 @@
-﻿using TypeD.Models.Data;
+using TypeD.Models.Data;
 using TypeOEngine.Typedeaf.Core;
 
 namespace TypeDCore.Components
@@ -18,7 +18,8 @@ namespace TypeDCore.Components
             {
                 ClassName = typeof(Scene).Name,
                 Namespace = typeof(Scene).Namespace,
-                Template = new SceneComponentTemplate()
+                Template = new SceneComponentTemplate(),
+                Icon = "scene.png"
             };
         }
     }

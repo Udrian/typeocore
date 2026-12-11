@@ -21,15 +21,20 @@ namespace TypeOEngine.Typedeaf.Core
         /// behavior as needed. The <see cref="Initialize"/> method sets up the drawable and logic managers, while the 
         /// <see cref="Remove"/> method handles cleanup and removal of the entity from its parent list and  associated
         /// systems.</remarks>
-        public abstract class Entity : TypeOObject, IHasContext
+        public class Entity : TypeOObject, IHasContext, IHasEntities, IHasParent
         {
             Context IHasContext.Context { get; set; }
             internal Context Context { get => (this as IHasContext).Context; set => (this as IHasContext).Context = value; }
 
             /// <summary>
+            /// Gets or sets the collection of child entities owned by this entity.
+            /// </summary>
+            public EntityList Entities { get; set; }
+
+            /// <summary>
             /// Gets the parent entity of the current entity.
             /// </summary>
-            public Entity Parent { get; internal set; }
+            public TypeOObject Parent { get; internal set; }
 
             internal EntityList ParentEntityList { get; set; } //TODO: This should change to something else
 
@@ -54,12 +59,19 @@ namespace TypeOEngine.Typedeaf.Core
             /// <summary>
             /// Gets the manager responsible for handling a collection of drawable objects.
             /// </summary>
-            public DrawableManager<Drawable> Drawables { get; private set; }
+            public DrawableManager<Drawable> Drawables { get; set; }
 
             /// <summary>
             /// Gets the logic manager responsible for handling application-specific logic operations.
             /// </summary>
             public LogicManager Logics { get; private set; }
+
+            /// <summary>
+            /// Initializes a new instance of the Entity class.
+            /// </summary>
+            public Entity()
+            {
+            }
 
             /// <summary>
             /// Initializes the drawable and logic managers for the current context.
@@ -75,10 +87,13 @@ namespace TypeOEngine.Typedeaf.Core
                 Context.InitializeObject(Logics, this);
             }
 
+            /// <summary>Cleans up this entity's drawable, logic, and child entities.</summary>
             protected override void Cleanup()
             {
                 Drawables?.DoCleanup();
                 Logics?.DoCleanup();
+                Entities?.Clear();
+                Entities?.Update(0);
             }
 
             /// <summary>
@@ -89,6 +104,11 @@ namespace TypeOEngine.Typedeaf.Core
             /// removal from the parent entity list.</remarks>
             public virtual void Remove()
             {
+                if (WillBeDeleted)
+                {
+                    return;
+                }
+
                 for(int i = Drawables.Drawables.Count - 1; i >= 0; i--)
                 {
                     Drawables.Destroy(Drawables.Drawables[i]);

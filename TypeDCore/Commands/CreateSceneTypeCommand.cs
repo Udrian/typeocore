@@ -1,31 +1,34 @@
-﻿using TypeD.ViewModel;
+﻿using System;
 using TypeD.Commands;
+using TypeD.Models.Data;
 using TypeD.Models.Interfaces;
 using TypeDCore.Commands.Data;
-using TypeDCore.Models.Interfaces;
-using TypeDCore.View.Dialogs.Project;
-using System.Threading.Tasks;
+using TypeDCore.Components;
 
 namespace TypeDCore.Commands
 {
-    internal class CreateSceneTypeCommand : CustomCommand<CreateComponentCommandData>
+    internal class CreateSceneTypeCommand : CustomCommand<CreateComponentCommandData>, IDisposable
     {
-        // Models
-        ITypeDCoreProjectModel TypeDCoreProjectModel { get; set; }
+        private readonly IDisposable _registration;
 
         // Constructors
-        public CreateSceneTypeCommand(IResourceModel resourceModel) : base(resourceModel)
+        public CreateSceneTypeCommand(Project project, IResourceModel resourceModel) : base(resourceModel)
         {
-            TypeDCoreProjectModel = ResourceModel.Get<ITypeDCoreProjectModel>();
+            _registration = resourceModel.Get<IEditorCommandRegistry>().Register(
+                "component.create-scene",
+                "Create scene type",
+                "Create a new scene component type.",
+                "global",
+                string.Empty,
+                this,
+                () => new CreateComponentCommandData(project, null));
         }
+
+        public void Dispose() => _registration.Dispose();
 
         public override async void Execute(CreateComponentCommandData parameter)
         {
-            var dialog = new CreateSceneTypeDialog(parameter.Project, parameter.Namespace);
-            if(await dialog.ShowDialog<bool>(ViewModelBase.MainWindow) == true)
-            {
-                TypeDCoreProjectModel.CreateScene(parameter.Project, dialog.ViewModel.ComponentName, dialog.ViewModel.ComponentNamespace, dialog.ViewModel.ParentComponent);
-            }
+            await CreateComponentTypeCommand.ExecuteAsync(parameter, CoreComponent.SceneComponent(), ResourceModel);
         }
     }
 }

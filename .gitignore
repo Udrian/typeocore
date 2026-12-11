@@ -477,6 +477,7 @@ $RECYCLE.BIN/
 *.lnk
 
 # TypeO
-dependency_override
+typeo_override.json
 *.sln
+*.slnx
 *.csproj

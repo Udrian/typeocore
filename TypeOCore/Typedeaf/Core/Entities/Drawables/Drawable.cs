@@ -1,7 +1,9 @@
-﻿using TypeOEngine.Typedeaf.Core.Engine;
+﻿using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
+using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
-using TypeOEngine.Typedeaf.Core.Attributes;
 
 namespace TypeOEngine.Typedeaf.Core
 {
@@ -13,20 +15,23 @@ namespace TypeOEngine.Typedeaf.Core
         /// <remarks>The <see cref="Drawable"/> class provides a foundation for drawable entities, 
         /// including properties to control visibility and draw order. Derived classes must implement the
         /// <see cref="Draw(ICanvas)"/> method to define the specific drawing behavior.</remarks>
-        public abstract class Drawable : TypeOObject, IDrawable
+        public abstract class Drawable : TypeOObject, IDrawable, IHasParent
         {
-            public Entity Entity { get; internal set; } //TODO: Change to a anchor
+            /// <summary>Gets the parent entity that owns this drawable.</summary>
+            public TypeOObject Parent { get; internal set; }
+
+            /// <summary>Gets the draw stack this drawable was created for, or <see langword="null"/> if it was not pushed to one.</summary>
+            public DrawStack DrawStack { get; internal set; }
 
             /// <summary>
-            /// Gets or sets a value indicating whether the item is hidden.
+            /// Gets the <see cref="ContentLoader"/> instance used to load content for the application.
             /// </summary>
-            [TypeOProperty("Gets or sets a value indicating whether the item is hidden.", false)]
+            public ContentLoader ContentLoader { get; internal set; }
+
+            /// <summary>Gets or sets whether this drawable is hidden.</summary>
             public bool Hidden { get; set; }
 
-            /// <summary>
-            /// Gets or sets the draw order of the object.
-            /// </summary>
-            [TypeOProperty("Gets or sets the draw order of the object.", 0)]
+            /// <summary>Gets or sets this drawable's position in draw order.</summary>
             public int DrawOrder { get; set; }
 
             /// <summary>

@@ -1,4 +1,4 @@
-﻿using Avalonia.Controls;
+using Avalonia.Controls;
 using Avalonia.Interactivity;
 using TypeDCore.Components;
 using TypeDCore.ViewModel.Dialogs.Project;
@@ -14,6 +14,7 @@ namespace TypeDCore.View.Dialogs.Project
         internal CreateComponentTypeBaseViewModel ViewModel { get; set; }
 
         // Constructors
+        /// <summary>Creates a dialog for defining a drawable component in the specified project and namespace.</summary>
         public CreateDrawableTypeDialog(TypeD.Models.Data.Project project, string @namespace)
         {
             InitializeComponent();
@@ -35,9 +36,14 @@ namespace TypeDCore.View.Dialogs.Project
             ViewModel.OpenNamespace();
         }
 
-        private void btnOpenInherit_Click(object sender, RoutedEventArgs e)
+        private async void btnOpenInherit_Click(object sender, RoutedEventArgs e)
         {
-            ViewModel.OpenComponents();
+            await ViewModel.OpenComponents();
+        }
+
+        private async void btnOpenIcon_Click(object sender, RoutedEventArgs e)
+        {
+            await ViewModel.OpenIcons();
         }
     }
 }

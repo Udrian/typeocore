@@ -34,6 +34,15 @@ namespace TypeOCoreTest
             public override void Update(double dt) { Exit(); }
             public override void Draw() { }
         }
+        public class TestGameWithNamedService : Game
+        {
+            [ServiceId("primary")]
+            public TestService TestService { get; set; }
+            protected override void Initialize() { base.Initialize(); }
+            protected override void Cleanup() { }
+            public override void Update(double dt) { Exit(); }
+            public override void Draw() { }
+        }
         public class TestService : Service
         {
             protected override void Initialize() { }
@@ -103,6 +112,21 @@ namespace TypeOCoreTest
             typeO = TypeO.Create<TestGameWithService>(GameName)
                 .AddService<TestServiceWithHardware>() as TypeO;
             Assert.Throws<InvalidOperationException>(() => typeO.Start());
+        }
+
+        [Fact]
+        public void AddServiceWithId_InjectsAndCanBeRetrievedById()
+        {
+            var typeO = Assert.IsType<TypeO>(
+                TypeO.Create<TestGameWithNamedService>(GameName).AddService<TestService>("primary"));
+
+            typeO.Start();
+
+            var game = Assert.IsType<TestGameWithNamedService>(typeO.Context.Game);
+            Assert.NotNull(game.TestService);
+            Assert.Same(game.TestService, typeO.Context.GetService<TestService>("primary"));
+            Assert.Null(typeO.Context.GetService<TestService>());
+            Assert.Null(typeO.Context.GetService<TestService>("missing"));
         }
 
         [Fact]
@@ -188,6 +212,20 @@ namespace TypeOCoreTest
             Assert.NotNull(typeO.Context.Logger);
             Assert.IsType<TestLogger>(typeO.Context.Logger);
             Assert.Equal(LogLevel.None, (typeO.Context.Logger as TestLogger)?.LogLevel);
+        }
+
+        [Fact]
+        public void DrawThreadCount_DefaultsToAvailableWorkerCount_AndMustBeConfiguredBeforeStart()
+        {
+            var typeO = TypeO.Create<TestGame>(GameName) as TypeO;
+
+            Assert.InRange(typeO.DrawThreadCount, 1, Math.Max(1, Environment.ProcessorCount - 1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => typeO.DrawThreadCount = 0);
+
+            typeO.DrawThreadCount = 2;
+            typeO.Start();
+
+            Assert.Throws<InvalidOperationException>(() => typeO.DrawThreadCount = 1);
         }
     }
 }

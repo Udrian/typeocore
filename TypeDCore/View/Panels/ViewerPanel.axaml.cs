@@ -1,4 +1,4 @@
-﻿using Avalonia.Controls;
+using Avalonia.Controls;
 using Avalonia.Interactivity;
 using TypeD.Models.Data;
 using TypeDCore.ViewModel.Panels;
@@ -12,6 +12,7 @@ namespace TypeDCore.View.Panels
     {
         ViewerViewModel ViewerViewModel { get; set; }
 
+        /// <summary>Creates a viewer panel for the specified project.</summary>
         public ViewerPanel(Project project)
         {
             InitializeComponent();
@@ -22,6 +23,11 @@ namespace TypeDCore.View.Panels
         private void ViewerPanelUnloaded(object sender, RoutedEventArgs e)
         {
             ViewerViewModel.Unload();
+        }
+
+        private void ViewerPanelLoaded(object sender, RoutedEventArgs e)
+        {
+            ViewerViewModel.Load();
         }
     }
 }

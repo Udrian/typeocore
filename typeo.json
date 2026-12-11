@@ -1,0 +1,84 @@
+{
+  "name": "TypeOCore",
+  "version": "1.0.0",
+  "externals": [
+    "Mock/Content/Lato-Black.ttf;test",
+    "Mock/Content/texture.png;test"
+  ],
+  "dependencies": [
+    "Udrian@TypeD-1.0.0;dev",
+    "MathNet.Numerics-5.0.0;nuget",
+    "MessageBox.Avalonia-12.1.0;nuget;dev",
+    "Microsoft.CodeAnalysis.CSharp-5.0.0;nuget;dev",
+    "Avalonia-12.1.4;nuget;dev",
+    "Avalonia.Desktop-12.1.4;nuget;dev",
+    "Avalonia.Themes.Fluent-12.1.4;nuget;dev",
+    "Avalonia.Fonts.Inter-12.1.4;nuget;dev",
+    "Avalonia.Diagnostics-11.3.22;nuget;dev",
+    "Avalonia.Headless-12.1.4;nuget;test",
+    "coverlet.collector-10.1.0;nuget;test",
+    "Microsoft.NET.Test.Sdk-18.11.0;nuget;test",
+    "xunit-2.9.3;nuget;test",
+    "xunit.runner.visualstudio-4.0.1;nuget;test"
+  ],
+  "type": "module",
+  "project": [
+    {
+      "Name": "TypeOCore",
+      "type": "",
+      "depends_on": [],
+      "propertyGroup": {
+        "Nullable": "disable"
+      },
+      "packageReferences": {}
+    },
+    {
+      "Name": "TypeDCore",
+      "type": "dev",
+      "depends_on": [
+        "TypeOCore"
+      ],
+      "propertyGroup": {
+        "Nullable": "disable",
+        "AvaloniaUseCompiledBindingsByDefault": "false",
+        "GenerateDocumentationFile": "true"
+      },
+      "packageReferences": {
+        "Avalonia.Diagnostics": {
+          "IncludeAssets": "None",
+          "PrivateAssets": "All",
+          "Condition": "'$(Configuration)' != 'Debug'"
+        }
+      }
+    },
+    {
+      "Name": "TypeOCoreTest",
+      "type": "test",
+      "depends_on": [
+        "TypeOCore",
+        "TypeDCore"
+      ],
+      "propertyGroup": {
+        "IsPackable": "false"
+      },
+      "packageReferences": {
+        "coverlet.collector": {
+          "PrivateAssets": "all",
+          "IncludeAssets": "runtime; build; native; contentfiles; analyzers; buildtransitive"
+        },
+        "xunit.runner.visualstudio": {
+          "PrivateAssets": "all",
+          "IncludeAssets": "runtime; build; native; contentfiles; analyzers; buildtransitive"
+        },
+        "Avalonia.Diagnostics": {
+          "IncludeAssets": null,
+          "PrivateAssets": null,
+          "Condition": null
+        }
+      },
+      "usingStatements": [
+        "Xunit"
+      ]
+    }
+  ]
+}

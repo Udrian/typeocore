@@ -1,26 +1,27 @@
 ﻿using TypeD.Components;
+using TypeD.Code;
 using TypeD.Helpers;
-using TypeDCore.Code.Drawable;
-using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 
 namespace TypeDCore.Components
 {
     /// <summary>
-    /// Represents a template for components that can be drawn, inheriting from <see cref="ComponentTemplate{T}"/>.
+    /// Base template for drawable components, which do not accept children.
     /// </summary>
-    /// <remarks>This class provides functionality for initializing drawable components and applying filters
-    /// specific to drawable types. It is designed to work with components of type <see cref="DrawableCode"/>.</remarks>
-    public class DrawableComponentTemplate : ComponentTemplate<DrawableCode>
+    /// <typeparam name="T">The drawable component's code generator.</typeparam>
+    public class DrawableComponentTemplate<T> : ComponentTemplate<T> where T : ComponentTypeCode
     {
-        // Functions
         /// <summary>
-        /// Applies a filter to include only child elements of type <see cref="Drawable"/>.
+        /// Applies a filter that prevents all child component types from being selected.
         /// </summary>
-        /// <param name="filter">The <see cref="FilterHelper"/> instance used to apply the filter. The method appends the fully qualified
-        /// name of the <see cref="Drawable"/> type to the filter.</param>
+        /// <param name="filter">The <see cref="FilterHelper"/> instance used to apply the filter.</param>
         public override void ChildrenFilter(FilterHelper filter)
         {
-            filter.Filters += $"{typeof(Drawable).FullName};";
+            filter.ExcludeAll = true;
         }
+
+        /// <summary>
+        /// Gets whether drawable components can have child components.
+        /// </summary>
+        public override bool CanHaveChildren => false;
     }
 }

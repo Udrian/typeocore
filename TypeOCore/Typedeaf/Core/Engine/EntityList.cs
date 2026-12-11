@@ -16,7 +16,7 @@ namespace TypeOEngine.Typedeaf.Core
         /// entities, querying entities by type or ID, and creating entities from stubs. This class is designed to work
         /// with the <see cref="Scene"/> and <see cref="Entity"/> systems, and it integrates with update and draw loops
         /// for entities that implement the appropriate interfaces.</remarks>
-        public class EntityList : TypeOObject, IHasContext, IHasScene, IHasEntity
+        public class EntityList : TypeOObject, IHasContext, IHasScene, IHasEntity, IHasParent
         {
             Context IHasContext.Context { get; set; }
             private Context Context { get => (this as IHasContext).Context; set => (this as IHasContext).Context = value; }
@@ -31,6 +31,9 @@ namespace TypeOEngine.Typedeaf.Core
             /// Gets or sets the entity associated with this instance.
             /// </summary>
             public Entity Entity { get; set; } //TODO: This maybe should change to something else, OwnerEntity or Node?
+            
+            /// <inheritdoc />
+            public TypeOObject Parent { get; internal set; }
 
             private DelayedList<Entity> Entities { get; set; }
 
@@ -51,10 +54,12 @@ namespace TypeOEngine.Typedeaf.Core
                 RemoveQueue = new Queue<Entity>();
             }
 
+            /// <summary>Initializes the entity list.</summary>
             protected override void Initialize()
             {
             }
 
+            /// <summary>Cleans up the entity list.</summary>
             protected override void Cleanup()
             {
             }
@@ -71,30 +76,7 @@ namespace TypeOEngine.Typedeaf.Core
             /// <param name="dt">The time elapsed, in seconds, since the last update. This value is used to update entity states.</param>
             public void Update(double dt)
             {
-                //Remove entities
-                while(RemoveQueue.Count > 0)
-                {
-                    var deleteEntity = RemoveQueue.Dequeue();
-                    for(int j = 0; j < HasEntities.Count; j++)
-                    {
-                        if(HasEntities[j] == deleteEntity)
-                        {
-                            HasEntities.RemoveAt(j);
-                            break;
-                        }
-                    }
-
-                    var iType = deleteEntity.GetType();
-                    if(EntityLists.ContainsKey(iType))
-                    {
-                        EntityLists.Remove(iType);
-                    }
-
-                    Logger.Log(LogLevel.Debug, $"Removing Entity of type '{iType.FullName}'");
-                    deleteEntity.DoCleanup();
-                    Entities.Remove(deleteEntity);
-                    Context.DestroyObject(deleteEntity);
-                }
+                ProcessRemovals();
 
                 //TODO: Look over this, remove IHasEntities and make Drawstack and UpdateLoop to IUpdatable and IDrawable and create from Entity
                 foreach(var entity in HasEntities)
@@ -104,7 +86,39 @@ namespace TypeOEngine.Typedeaf.Core
                     entity.Entities.Update(dt);
                 }
 
-                Entities.Process();
+                if(Entities.ProcessAndReportChanges())
+                    EntityLists.Clear();
+                HasEntities.Process();
+            }
+
+            /// <summary>
+            /// Cleans up queued removals without updating live entities, allowing identifiers to be reused immediately.
+            /// </summary>
+            public void ProcessRemovals()
+            {
+                if (RemoveQueue.Count == 0)
+                    return;
+                if(Entities.ProcessAndReportChanges())
+                    EntityLists.Clear();
+                HasEntities.Process();
+                while(RemoveQueue.Count > 0)
+                {
+                    var deleteEntity = RemoveQueue.Dequeue();
+                    if(deleteEntity is IHasEntities hasEntities)
+                    {
+                        HasEntities.RemoveDeferred(hasEntities);
+                        deleteEntity.Entities.Clear();
+                        deleteEntity.Entities.Update(0);
+                    }
+
+                    var entityType = deleteEntity.GetType();
+                    Logger.Log(LogLevel.Debug, $"Removing Entity of type '{entityType.FullName}'");
+                    deleteEntity.DoCleanup();
+                    Entities.RemoveDeferred(deleteEntity);
+                    Context.DestroyObject(deleteEntity);
+                }
+                if(Entities.ProcessAndReportChanges())
+                    EntityLists.Clear();
                 HasEntities.Process();
             }
 
@@ -115,6 +129,9 @@ namespace TypeOEngine.Typedeaf.Core
             /// individually. After calling this method, the collection will be processed and actually deleted later in the next update loop.</remarks>
             public void Clear()
             {
+                Entities.Process();
+                HasEntities.Process();
+
                 foreach(var entity in Entities)
                 {
                     entity.Remove();
@@ -126,15 +143,16 @@ namespace TypeOEngine.Typedeaf.Core
             /// context.
             /// </summary>
             /// <param name="type">The <see cref="Type"/> of the entity to create. The type must derive from <see cref="Entity"/>.</param>
+            /// <param name="id">An optional identifier for the created entity.</param>
             /// <param name="pushToUpdateLoop">A value indicating whether the created entity should be automatically added to the update loop. 
             /// Defaults to <see langword="true"/>.</param>
             /// <param name="pushToDrawStack">A value indicating whether the created entity should be automatically added to the draw stack. Defaults
             /// to <see langword="true"/>.</param>
             /// <returns>The newly created <see cref="Entity"/> instance, initialized with the current context and optionally
             /// added to the update loop and draw stack.</returns>
-            public Entity Create(Type type, string id = null, bool pushToUpdateLoop = true, bool pushToDrawStack = true) //TODO: Split out, Should be able to push automatically to draw stack and update stack
+            public Entity Create(Type type, string id = null, bool pushToUpdateLoop = true, bool pushToDrawStack = true, DrawStack drawStack = null) //TODO: Split out, Should be able to push automatically to draw stack and update stack
             {
-                var entity = Context.CreateEntity(type, this, pushToUpdateLoop, pushToDrawStack, id);
+                var entity = Context.CreateEntity(type, this, pushToUpdateLoop, pushToDrawStack, id, drawStack);
 
                 return Create(entity, id, pushToUpdateLoop, pushToDrawStack);
             }
@@ -146,14 +164,15 @@ namespace TypeOEngine.Typedeaf.Core
             /// entity, scene, and relevant stacks (draw and update) based on the current context.</remarks>
             /// <typeparam name="E">The type of entity to create. Must inherit from <see cref="Entity"/> and have a parameterless
             /// constructor.</typeparam>
+            /// <param name="id">An optional identifier for the created entity.</param>
             /// <param name="pushToUpdateLoop">Indicates whether the created entity should be automatically added to the update loop. The default value
             /// is <see langword="true"/>.</param>
             /// <param name="pushToDrawStack">Indicates whether the created entity should be automatically added to the draw stack. The default value
             /// is <see langword="true"/>.</param>
             /// <returns>A new instance of the specified entity type, initialized with the current context.</returns>
-            public E Create<E>(string id = null, bool pushToUpdateLoop = true, bool pushToDrawStack = true) where E : Entity, new() //TODO: Split out, Should be able to push automatically to draw stack and update stack
+            public E Create<E>(string id = null, bool pushToUpdateLoop = true, bool pushToDrawStack = true, DrawStack drawStack = null) where E : Entity, new() //TODO: Split out, Should be able to push automatically to draw stack and update stack
             {
-                var entity = Context.CreateEntity<E>(this, pushToUpdateLoop, pushToDrawStack, id);
+                var entity = Context.CreateEntity<E>(this, pushToUpdateLoop, pushToDrawStack, id, drawStack);
 
                 return Create(entity, id, pushToUpdateLoop, pushToDrawStack) as E;
             }
@@ -162,11 +181,7 @@ namespace TypeOEngine.Typedeaf.Core
             {
                 // This helper assumes the entity has already been initialized by Context.CreateEntity
                 Entities.Add(entity);
-                var eType = entity.GetType();
-                if (EntityLists.ContainsKey(eType))
-                {
-                    EntityLists[eType] = Entities.Where(e => e.GetType().IsSubclassOf(eType) || e.GetType() == eType).ToList();
-                }
+                EntityLists.Clear();
 
                 if (entity is IHasEntities hasEntities)
                 {
@@ -233,12 +248,14 @@ namespace TypeOEngine.Typedeaf.Core
             public List<E> List<E>() where E : Entity
             {
                 var eType = typeof(E);
-                if(!EntityLists.ContainsKey(eType))
+                if(!EntityLists.TryGetValue(eType, out var cachedEntities))
                 {
-                    EntityLists.Add(eType, Entities.Where(e => e is E).Cast<E>().ToList());
+                    var entities = Entities.Where(e => e is E).Cast<E>().ToList();
+                    EntityLists.Add(eType, entities);
+                    return entities;
                 }
 
-                return EntityLists[eType] as List<E>;
+                return (List<E>)cachedEntities;
             }
 
             /// <summary>
