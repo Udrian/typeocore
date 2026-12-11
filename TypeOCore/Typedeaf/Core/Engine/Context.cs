@@ -1,6 +1,7 @@
 ﻿using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Collections.Concurrent;
+using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine.Hardwares;
 using TypeOEngine.Typedeaf.Core.Engine.Hardwares.Interfaces;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics;
@@ -39,7 +40,7 @@ namespace TypeOEngine.Typedeaf.Core
             /// <summary>Gets the mappings from content base types to concrete content types.</summary>
             public Dictionary<Type, Type> ContentBinding { get; internal set; }
             private Dictionary<string, TypeOObject> IDToTypeOObjectMap { get; set; }
-            private readonly ConcurrentDictionary<Type, InjectionProperties> _injectionProperties = new();
+            private readonly ConcurrentDictionary<Type, (PropertyInfo Property, TypeOInjectAttribute Attribute)[]> _injectionProperties = new();
             /// <summary>Gets the logger used by this context.</summary>
             public Logger Logger { get; internal set; }
             internal DrawThreadPool DrawWorkers { get; private set; }
@@ -57,13 +58,6 @@ namespace TypeOEngine.Typedeaf.Core
             private ExceptionDispatchInfo _updateException;
             private Action _mainThreadUpdateAction;
             private ExceptionDispatchInfo _mainThreadUpdateException;
-
-            private sealed class InjectionProperties
-            {
-                public PropertyInfo[] Hardwares { get; init; }
-                public (PropertyInfo Property, string Id)[] Services { get; init; }
-                public PropertyInfo Logger { get; init; }
-            }
 
             internal Context(Game game, TypeO typeO, string name) : base()
             {
@@ -100,9 +94,9 @@ namespace TypeOEngine.Typedeaf.Core
             {
                 entity.Parent = drawStack ?? parentList.Parent;
                 entity.ParentEntityList = parentList;
-                entity.DrawStack = drawStack ?? parentList.Scene?.DrawStack ?? parentList.Entity?.DrawStack;
-                entity.UpdateLoop = parentList.Scene?.UpdateLoop ?? parentList.Entity?.UpdateLoop;
-                entity.ContentLoader = parentList.Scene?.ContentLoader ?? parentList.Entity?.ContentLoader;
+                entity.DrawStack = drawStack ?? parentList.Entity?.DrawStack ?? parentList.Scene?.DrawStack;
+                entity.UpdateLoop = parentList.Entity?.UpdateLoop ?? parentList.Scene?.UpdateLoop;
+                entity.ContentLoader = parentList.Entity?.ContentLoader ?? parentList.Scene?.ContentLoader;
                 entity.ID = id;
 
                 InitializeObject(entity, parentList);
@@ -157,8 +151,6 @@ namespace TypeOEngine.Typedeaf.Core
                     TypeO.SetLogger();
                 }
 
-                //We need to set Context here before so that the logger works in InitializeObject
-                (Logger as IHasContext)?.SetContext(this);
                 InitializeObject(Logger);
                 Logger.Log($"Game started at: {StartTime}");
                 Logger.Log($"Logger of type '{Logger.GetType().FullName}' loaded");
@@ -500,24 +492,15 @@ namespace TypeOEngine.Typedeaf.Core
             /// <summary>Injects context dependencies, registers, and initializes a TypeO object.</summary>
             public void InitializeObject(TypeOObject obj, TypeOObject from = null)
             {
-                Logger.Log(LogLevel.Debug, $"Initializing obj '{obj.GetType().FullName}'" + (from != null ? $" from '{from.GetType().FullName}'" : ""));
+                InjectDependencies(obj, from);
 
-                (obj as IHasContext)?.SetContext(this);
-                SetHardwares(obj);
-                SetServices(obj);
-                SetLogger(obj);
+                Logger.Log(LogLevel.Debug, $"Initializing obj '{obj.GetType().FullName}'" + (from != null ? $" from '{from.GetType().FullName}'" : ""));
 
                 if (string.IsNullOrEmpty(obj.ID))
                 {
                     obj.ID = Guid.NewGuid().ToString();
                 }
                 IDToTypeOObjectMap.Add((obj is IHasParent parent ? parent.FullParentPath : string.Empty) + obj.ID, obj);
-
-                if (obj is IHasGame)
-                {
-                    Logger.Log(LogLevel.Ludacris, $"Injecting Game of type '{Game.GetType().FullName}' into {obj.GetType().FullName}");
-                    (obj as IHasGame).Game = Game;
-                }
 
                 if ((obj is IHasData))
                 {
@@ -548,40 +531,15 @@ namespace TypeOEngine.Typedeaf.Core
                     }
                 }
 
-                if (obj is IHasScene)
-                {
-                    if (from is Scene)
-                    {
-                        (obj as IHasScene).Scene = from as Scene;
-                    }
-                    else
-                    {
-                        (obj as IHasScene).Scene = (from as IHasScene)?.Scene;
-                    }
-                    Logger.Log(LogLevel.Ludacris, $"Injecting Scene of type '{(obj as IHasScene).Scene?.GetType().FullName}' from '{from.GetType().FullName}' into {obj.GetType().FullName}");
-                    if ((obj as IHasScene).Scene == null)
-                    {
-                        Logger.Log(LogLevel.Warning, $"Scene is null in {obj.GetType().FullName}");
-                    }
-                }
-
-                if (obj is IHasEntity)
-                {
-                    (obj as IHasEntity).Entity = from as Entity;
-                    Logger.Log(LogLevel.Ludacris, $"Injecting Entity of type '{(obj as IHasEntity).Entity?.GetType().FullName}' from '{from.GetType().FullName}' into {obj.GetType().FullName}");
-
-                    if ((obj as IHasEntity).Entity == null)
-                    {
-                        Logger.Log(LogLevel.Warning, $"Entity is null in {obj.GetType().FullName}");
-                    }
-                }
-
                 if (obj is IHasEntities)
                 {
                     var hasEntities = obj as IHasEntities;
 
-                    hasEntities.Entities = new EntityList();
-                    hasEntities.Entities.Parent = obj;
+                    hasEntities.Entities = new EntityList
+                    {
+                        Parent = obj,
+                        Scene = obj as Scene ?? (obj as Entity)?.ParentEntityList?.Scene
+                    };
                     Logger.Log(LogLevel.Ludacris, $"Creating EntityList in {obj.GetType().FullName}");
                     InitializeObject(hasEntities.Entities, obj);
                 }
@@ -599,72 +557,86 @@ namespace TypeOEngine.Typedeaf.Core
                 IDToTypeOObjectMap.Remove((obj is IHasParent parent ? parent.FullParentPath : string.Empty) + obj.ID);
             }
 
-            private void SetHardwares(object obj)
+            private void InjectDependencies(TypeOObject obj, TypeOObject from)
             {
-                foreach (var property in GetInjectionProperties(obj.GetType()).Hardwares)
+                foreach (var (property, attribute) in GetInjectionProperties(obj.GetType()))
                 {
-                    if (!Hardwares.TryGetValue(property.PropertyType, out var hardware))
-                    {
-                        var message = $"Hardware type '{property.PropertyType.Name}' is not loaded for '{obj.GetType().Name}'";
-                        Logger.Log(LogLevel.Fatal, message);
-                        throw new InvalidOperationException(message);
-                    }
+                    var type = property.PropertyType;
+                    if (property.SetMethod == null || property.SetMethod.IsStatic || property.GetIndexParameters().Length != 0)
+                        throw InjectionError(obj, property, "must be a writable instance property without index parameters");
 
-                    Logger.Log(LogLevel.Ludacris, $"Hardware '{hardware.GetType().FullName}' injected to property '{property.Name}' on object '{obj.GetType().FullName}'");
-                    property.SetValue(obj, hardware);
+                    object value;
+                    if (type == typeof(Context))
+                        value = this;
+                    else if (typeof(Game).IsAssignableFrom(type))
+                        value = Game;
+                    else if (typeof(Scene).IsAssignableFrom(type))
+                        value = Game.Scenes?.GetScene(type);
+                    else if (typeof(Entity).IsAssignableFrom(type))
+                        value = FindParentEntity(type, from ?? (obj as IHasParent)?.Parent);
+                    else if (typeof(ILogger).IsAssignableFrom(type))
+                        value = Logger;
+                    else if (typeof(IHardware).IsAssignableFrom(type))
+                    {
+                        Hardwares.TryGetValue(type, out var hardware);
+                        value = hardware;
+                    }
+                    else if (typeof(Service).IsAssignableFrom(type))
+                    {
+                        value = Services.TryGetValue(type, out var services) &&
+                            services.TryGetValue(attribute.Id, out var service) ? service : null;
+                    }
+                    else
+                        throw InjectionError(obj, property, "has an unsupported dependency type");
+
+                    if (value != null && !type.IsInstanceOfType(value))
+                        throw InjectionError(obj, property, $"cannot accept dependency of type '{value.GetType().FullName}'");
+                    if (value == null && !attribute.Optional)
+                        throw InjectionError(obj, property, $"has no available dependency (service ID '{attribute.Id}')");
+
+                    property.SetValue(obj, value);
+                    if (!ReferenceEquals(obj, Logger))
+                        Logger.Log(LogLevel.Ludacris, $"Injected '{type.FullName}' into '{property.Name}' on '{obj.GetType().FullName}'");
                 }
             }
 
-            private void SetServices(object obj)
+            private static Entity FindParentEntity(Type type, TypeOObject from)
             {
-                foreach (var injection in GetInjectionProperties(obj.GetType()).Services)
+                for (var current = from; current != null; current = (current as IHasParent)?.Parent)
                 {
-                    var property = injection.Property;
-                    if (!Services.TryGetValue(property.PropertyType, out var services))
-                    {
-                        var message = $"Service type '{property.PropertyType.Name}' is not loaded for '{obj.GetType().Name}'";
-                        Logger.Log(LogLevel.Fatal, message);
-                        throw new InvalidOperationException(message);
-                    }
-
-                    if (!services.TryGetValue(injection.Id, out var service))
-                    {
-                        var message = $"Service type '{property.PropertyType.Name}' with ID '{injection.Id}' is not loaded for '{obj.GetType().Name}'";
-                        Logger.Log(LogLevel.Fatal, message);
-                        throw new InvalidOperationException(message);
-                    }
-
-                    Logger.Log(LogLevel.Ludacris, $"Service '{service.GetType().FullName}' injected to property '{property.Name}' on object '{obj.GetType().FullName}'");
-                    property.SetValue(obj, service);
+                    if (current is Entity entity && type.IsInstanceOfType(entity))
+                        return entity;
                 }
+                return null;
             }
 
-            private void SetLogger(TypeOObject obj)
+            private InvalidOperationException InjectionError(TypeOObject obj, PropertyInfo property, string reason)
             {
-                var property = GetInjectionProperties(obj.GetType()).Logger;
-                if (property == null)
-                    return;
-
-                Logger.Log(LogLevel.Ludacris, $"Logger injected to property '{property.Name}' on object '{obj.GetType().FullName}'");
-                property.SetValue(obj, Logger);
+                var message = $"Injection property '{property.Name}' of type '{property.PropertyType.FullName}' on '{obj.GetType().FullName}' {reason}.";
+                if (!ReferenceEquals(obj, Logger))
+                    Logger.Log(LogLevel.Error, message);
+                return new InvalidOperationException(message);
             }
 
-            private InjectionProperties GetInjectionProperties(Type type)
+            private (PropertyInfo Property, TypeOInjectAttribute Attribute)[] GetInjectionProperties(Type type)
             {
                 return _injectionProperties.GetOrAdd(type, static objectType =>
                 {
-                    var properties = objectType.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    return new InjectionProperties
+                    var result = new List<(PropertyInfo, TypeOInjectAttribute)>();
+                    var overridden = new HashSet<MethodInfo>();
+                    for (var current = objectType; current != null; current = current.BaseType)
                     {
-                        Hardwares = properties
-                            .Where(property => property.PropertyType.GetInterface(nameof(IHardware)) != null)
-                            .ToArray(),
-                        Services = properties
-                            .Where(property => property.PropertyType.IsSubclassOf(typeof(Service)))
-                            .Select(property => (property, property.GetCustomAttribute<ServiceId>()?.Id ?? string.Empty))
-                            .ToArray(),
-                        Logger = properties.FirstOrDefault(property => property.PropertyType == typeof(ILogger))
-                    };
+                        foreach (var property in current.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                        {
+                            var accessor = property.GetMethod ?? property.SetMethod;
+                            if (accessor != null && !overridden.Add(accessor.GetBaseDefinition()))
+                                continue;
+                            var attribute = property.GetCustomAttribute<TypeOInjectAttribute>(inherit: true);
+                            if (attribute != null)
+                                result.Add((property, attribute));
+                        }
+                    }
+                    return result.ToArray();
                 });
             }
 

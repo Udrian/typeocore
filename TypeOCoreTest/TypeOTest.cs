@@ -1,3 +1,4 @@
+using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
@@ -5,6 +6,7 @@ using TypeOEngine.Typedeaf.Core.Engine.Hardwares;
 using TypeOEngine.Typedeaf.Core.Engine.Hardwares.Interfaces;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Engine.Services;
+using TypeOEngine.Typedeaf.Core.Entities;
 
 namespace TypeOCoreTest
 {
@@ -20,6 +22,7 @@ namespace TypeOCoreTest
         }
         public class TestGameWithServiceHardware : Game
         {
+            [TypeOInject]
             public TestServiceWithHardware TestServiceWithHardware { get; set; }
             protected override void Initialize() { base.Initialize(); }
             protected override void Cleanup() { }
@@ -28,6 +31,7 @@ namespace TypeOCoreTest
         }
         public class TestGameWithService : Game
         {
+            [TypeOInject]
             public TestService TestService { get; set; }
             protected override void Initialize() { base.Initialize(); }
             protected override void Cleanup() { }
@@ -36,7 +40,7 @@ namespace TypeOCoreTest
         }
         public class TestGameWithNamedService : Game
         {
-            [ServiceId("primary")]
+            [TypeOInject("primary")]
             public TestService TestService { get; set; }
             protected override void Initialize() { base.Initialize(); }
             protected override void Cleanup() { }
@@ -50,6 +54,7 @@ namespace TypeOCoreTest
         }
         public class TestServiceWithHardware : Service
         {
+            [TypeOInject]
             public ITestHardware TestHardware { get; set; }
             protected override void Initialize() { }
             protected override void Cleanup() { }
@@ -71,7 +76,9 @@ namespace TypeOCoreTest
         public class TestModule : Module<TestModuleOption>
         {
             public TestModule() : base() { }
+            [TypeOInject]
             public TestServiceWithHardware TestService { get; set; }
+            [TypeOInject]
             public ITestHardware TestHardware { get; set; }
 
             protected override void Initialize() { }
@@ -95,6 +102,251 @@ namespace TypeOCoreTest
             protected override void Cleanup() { }
 
             protected override void Initialize() { }
+        }
+
+        public class InjectionScene : Scene
+        {
+            protected override void Cleanup() { }
+            public override void Update(double dt) { }
+            public override void Draw() { }
+            public override void OnEnter(Scene from) { }
+            public override void OnExit(Scene to) { }
+        }
+
+        public class OtherInjectionScene : InjectionScene
+        {
+            public Entity CreatedEntity { get; private set; }
+
+            protected override void Initialize()
+            {
+                base.Initialize();
+                CreatedEntity = Entities.Create<Entity>();
+            }
+        }
+
+        public class AncestorEntity : Entity { }
+
+        public abstract class InjectionBase : TypeOObject
+        {
+            [TypeOInject]
+            private Context Runtime { get; set; }
+            [TypeOInject]
+            private TestGame Game { get; set; }
+            [TypeOInject]
+            private InjectionScene Scene { get; set; }
+            [TypeOInject]
+            private Entity Owner { get; set; }
+            [TypeOInject]
+            private ILogger Logger { get; set; }
+            [TypeOInject]
+            private ITestHardware Hardware { get; set; }
+            [TypeOInject("primary")]
+            protected virtual TestService Service { get; set; }
+
+            public TestService UnmarkedService { get; set; }
+            public ILogger UnmarkedLogger { get; set; }
+            public bool DependenciesAvailableInInitialize { get; private set; }
+
+            protected override void Initialize()
+            {
+                DependenciesAvailableInInitialize = Runtime != null && Game != null && Scene != null &&
+                    Owner != null && Logger != null && Hardware != null && Service != null;
+            }
+
+            public void AssertDependencies(Context context, InjectionScene scene, Entity owner)
+            {
+                Assert.True(DependenciesAvailableInInitialize);
+                Assert.Same(context, Runtime);
+                Assert.Same(context.Game, Game);
+                Assert.Same(scene, Scene);
+                Assert.Same(owner, Owner);
+                Assert.Same(context.Logger, Logger);
+                Assert.Same(context.Hardwares[typeof(ITestHardware)], Hardware);
+                Assert.Same(context.GetService<TestService>("primary"), Service);
+                Assert.Null(UnmarkedService);
+                Assert.Null(UnmarkedLogger);
+            }
+
+            protected override void Cleanup() { }
+        }
+
+        public class InjectionObject : InjectionBase
+        {
+            public int ServiceAssignments { get; private set; }
+            protected override TestService Service
+            {
+                get => base.Service;
+                set
+                {
+                    ServiceAssignments++;
+                    base.Service = value;
+                }
+            }
+        }
+
+        public class RequiredInjection<T> : TypeOObject, IHasParent
+        {
+            [TypeOInject]
+            public T Dependency { get; private set; }
+            public TypeOObject Parent { get; set; }
+            protected override void Initialize() { }
+            protected override void Cleanup() { }
+        }
+
+        public class OptionalInjection : TypeOObject
+        {
+            [TypeOInject(Optional = true)]
+            public Scene Scene { get; private set; }
+            [TypeOInject(Optional = true)]
+            public Entity Entity { get; private set; }
+            protected override void Initialize() { }
+            protected override void Cleanup() { }
+        }
+
+        public class ReadOnlyInjection : TypeOObject
+        {
+            [TypeOInject]
+            public Game Dependency => null;
+            protected override void Initialize() { }
+            protected override void Cleanup() { }
+        }
+
+        public class StaticInjection : TypeOObject
+        {
+            [TypeOInject]
+            public static Game Dependency { get; set; }
+            protected override void Initialize() { }
+            protected override void Cleanup() { }
+        }
+
+        public class IndexerInjection : TypeOObject
+        {
+            [TypeOInject]
+            public Game this[int index] { get => null; set { } }
+            protected override void Initialize() { }
+            protected override void Cleanup() { }
+        }
+
+        [Theory]
+        [InlineData("entity")]
+        [InlineData("list")]
+        [InlineData("manager")]
+        [InlineData("drawable-manager")]
+        public void Inject_ResolvesPrivateInheritedPropertiesBeforeInitialize(string source)
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption())
+                .AddService<TestService>("primary")
+                .AddHardware<ITestHardware, TestHardware>());
+            typeO.Start();
+            var context = typeO.Context;
+            var scene = context.Game.Scenes.CreateScene<InjectionScene>();
+            var parent = scene.Entities.Create<Entity>();
+            var owner = parent.Entities.Create<Entity>();
+            var obj = new InjectionObject();
+            TypeOObject from = source switch
+            {
+                "entity" => owner,
+                "list" => owner.Entities,
+                "manager" => owner.Logics,
+                _ => owner.Drawables
+            };
+
+            context.InitializeObject(obj, from);
+
+            obj.AssertDependencies(context, scene, owner);
+            Assert.Equal(1, obj.ServiceAssignments);
+            Assert.Same(scene, owner.Entities.Scene);
+            Assert.Same(owner, owner.Entities.Entity);
+        }
+
+        [Fact]
+        public void Inject_EntityLookupFindsNearestAssignableAncestorThroughParents()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var context = typeO.Context;
+            var scene = context.Game.Scenes.CreateScene<InjectionScene>();
+            var root = scene.Entities.Create<AncestorEntity>();
+            var nearest = root.Entities.Create<AncestorEntity>();
+            var owner = nearest.Entities.Create<Entity>();
+            var bridge = new RequiredInjection<Context> { Parent = owner.Logics };
+            context.InitializeObject(bridge);
+            var typed = new RequiredInjection<AncestorEntity> { Parent = bridge };
+            var untyped = new RequiredInjection<Entity> { Parent = owner.Drawables };
+
+            context.InitializeObject(typed);
+            context.InitializeObject(untyped);
+
+            Assert.Same(nearest, typed.Dependency);
+            Assert.Same(owner, untyped.Dependency);
+        }
+
+        [Fact]
+        public void Inject_SceneLookupUsesRegisteredTypeAndCurrentSceneInsteadOfSource()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var context = typeO.Context;
+            var current = context.Game.Scenes.SetScene<InjectionScene>();
+            var other = context.Game.Scenes.CreateScene<OtherInjectionScene>();
+            var typed = new RequiredInjection<OtherInjectionScene>();
+            var untyped = new RequiredInjection<Scene>();
+            var exact = new RequiredInjection<InjectionScene>();
+
+            context.InitializeObject(typed, current.Entities);
+            context.InitializeObject(untyped, other.Entities);
+            context.InitializeObject(exact);
+
+            Assert.Same(other, typed.Dependency);
+            Assert.Same(current, untyped.Dependency);
+            Assert.Same(current, exact.Dependency);
+            Assert.Same(other, other.Entities.Scene);
+            Assert.Same(other.DrawStack, other.CreatedEntity.DrawStack);
+            Assert.Same(other.UpdateLoop, other.CreatedEntity.UpdateLoop);
+            Assert.Same(other, other.CreatedEntity.Entities.Scene);
+        }
+
+        [Theory]
+        [InlineData(typeof(RequiredInjection<Scene>), "Scene")]
+        [InlineData(typeof(RequiredInjection<Entity>), "Entity")]
+        [InlineData(typeof(RequiredInjection<TestService>), "TestService")]
+        [InlineData(typeof(RequiredInjection<ITestHardware>), "ITestHardware")]
+        [InlineData(typeof(RequiredInjection<string>), "unsupported")]
+        [InlineData(typeof(RequiredInjection<TestGameWithService>), "cannot accept")]
+        [InlineData(typeof(ReadOnlyInjection), "writable")]
+        [InlineData(typeof(StaticInjection), "instance")]
+        [InlineData(typeof(IndexerInjection), "index")]
+        public void Inject_InvalidDependenciesFailBeforeRegistration(Type type, string reason)
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var obj = Assert.IsAssignableFrom<TypeOObject>(Activator.CreateInstance(type));
+
+            var error = Assert.Throws<InvalidOperationException>(() => typeO.Context.InitializeObject(obj));
+
+            Assert.Contains(reason, error.Message);
+            Assert.Contains(type.FullName, error.Message);
+            Assert.False(obj.Initialized);
+            Assert.DoesNotContain(obj, typeO.Context.ListAllTypeOObjects());
+        }
+
+        [Fact]
+        public void Inject_OptionalOwnerLinksCanBeMissing()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var obj = new OptionalInjection();
+
+            typeO.Context.InitializeObject(obj);
+
+            Assert.True(obj.Initialized);
+            Assert.Null(obj.Scene);
+            Assert.Null(obj.Entity);
         }
 
         [Fact]

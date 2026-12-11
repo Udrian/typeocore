@@ -99,7 +99,10 @@ namespace TypeDCore.Code.Game
             if (windows.Count == 0)
                 return properties;
 
-            properties.Add(new Property("public TypeOEngine.Typedeaf.Desktop.Engine.Services.WindowService WindowService"));
+            properties.Add(new Property("public TypeOEngine.Typedeaf.Desktop.Engine.Services.WindowService WindowService")
+            {
+                Attributes = new List<string> { "[TypeOEngine.Typedeaf.Core.Attributes.TypeOInject]" }
+            });
             // The first window is the main window, a list is only needed for the windows beyond it
             if (windows.Count > 1)
             {

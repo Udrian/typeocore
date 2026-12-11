@@ -1,3 +1,4 @@
+using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
@@ -21,10 +22,10 @@ namespace TypeOEngine.Typedeaf.Core
         /// behavior as needed. The <see cref="Initialize"/> method sets up the drawable and logic managers, while the 
         /// <see cref="Remove"/> method handles cleanup and removal of the entity from its parent list and  associated
         /// systems.</remarks>
-        public class Entity : TypeOObject, IHasContext, IHasEntities, IHasParent
+        public class Entity : TypeOObject, IHasEntities, IHasParent
         {
-            Context IHasContext.Context { get; set; }
-            internal Context Context { get => (this as IHasContext).Context; set => (this as IHasContext).Context = value; }
+            [TypeOInject]
+            internal Context Context { get; set; }
 
             /// <summary>
             /// Gets or sets the collection of child entities owned by this entity.

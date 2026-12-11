@@ -1242,6 +1242,7 @@ public class ComponentBaseTypeTests
 
         var output = GenerateGameCode(game, scene);
 
+        Assert.Contains("[TypeOEngine.Typedeaf.Core.Attributes.TypeOInject]", output);
         Assert.Contains("public TypeOEngine.Typedeaf.Desktop.Engine.Services.WindowService WindowService { get; set; }", output);
         Assert.Contains("MainWindow = WindowService.CreateWindow(\"Main \\\"Window\\\"\", new TypeOEngine.Typedeaf.Core.Common.Vec2i(10, 20), new TypeOEngine.Typedeaf.Core.Common.Vec2i(800, 600));", output);
         Assert.DoesNotContain("Windows", output);

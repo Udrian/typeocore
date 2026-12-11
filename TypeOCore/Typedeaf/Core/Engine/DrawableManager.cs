@@ -1,4 +1,5 @@
-﻿using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
+using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 
 namespace TypeOEngine.Typedeaf.Core
@@ -14,14 +15,15 @@ namespace TypeOEngine.Typedeaf.Core
         /// needed. The manager also integrates with a draw stack to control the rendering order of
         /// drawables.</remarks>
         /// <typeparam name="T">The type of drawable objects managed by this instance. Must derive from <see cref="Drawable"/>.</typeparam>
-        public class DrawableManager<T> : TypeOObject, IHasContext where T : Drawable
+        public class DrawableManager<T> : TypeOObject, IHasParent where T : Drawable
         {
-            Context IHasContext.Context { get; set; }
-            private Context Context { get => (this as IHasContext).Context; set => (this as IHasContext).Context = value; }
+            [TypeOInject]
+            private Context Context { get; set; }
 
             internal List<T> Drawables { get; private set; }
             private DrawStack DrawStack { get; set; }
-            private TypeOObject Parent { get; set; }
+            /// <inheritdoc />
+            public TypeOObject Parent { get; private set; }
 
             internal DrawableManager(DrawStack drawStack, TypeOObject parent)
             {

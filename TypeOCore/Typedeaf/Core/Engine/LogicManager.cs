@@ -1,4 +1,5 @@
-﻿using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
+using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Interfaces;
 
 namespace TypeOEngine.Typedeaf.Core
@@ -13,14 +14,15 @@ namespace TypeOEngine.Typedeaf.Core
         /// <see cref="Logic"/> objects and integrates with an <see cref="UpdateLoop"/> to manage their updates if
         /// required. This class is typically used in scenarios where multiple logic components need to be managed in a
         /// structured and consistent manner.</remarks>
-        public class LogicManager : TypeOObject, IHasContext
+        public class LogicManager : TypeOObject, IHasParent
         {
-            Context IHasContext.Context { get; set; }
-            private Context Context { get => (this as IHasContext).Context; set => (this as IHasContext).Context = value; }
+            [TypeOInject]
+            private Context Context { get; set; }
 
             internal List<Logic> Logics { get; private set; }
             private UpdateLoop UpdateLoop { get; set; }
-            private TypeOObject Parent { get; set; }
+            /// <inheritdoc />
+            public TypeOObject Parent { get; private set; }
 
             internal LogicManager(UpdateLoop updateLoop, TypeOObject parent)
             {

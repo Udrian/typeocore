@@ -1,9 +1,8 @@
-﻿using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
-using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 
@@ -19,10 +18,10 @@ namespace TypeOEngine.Typedeaf.Core
     /// <see cref="Update(double)"/> and <see cref="Draw"/> methods to define the scene's behavior and rendering logic.
     /// Additionally, the <see cref="OnEnter(Scene)"/> and <see cref="OnExit(Scene)"/> methods must be implemented to
     /// handle transitions between scenes. </para></remarks>
-    public abstract class Scene : TypeOObject, IHasEntities, IHasContext
+    public abstract class Scene : TypeOObject, IHasEntities
     {
-        Context IHasContext.Context { get; set; }
-        private Context Context { get => (this as IHasContext).Context; set => (this as IHasContext).Context = value; }
+        [TypeOInject]
+        private Context Context { get; set; }
 
         /// <summary>
         /// Gets the collection of scenes available in the application.

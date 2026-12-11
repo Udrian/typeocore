@@ -1,4 +1,5 @@
-﻿using TypeOEngine.Typedeaf.Core.Collections;
+using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Collections;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
@@ -16,10 +17,11 @@ namespace TypeOEngine.Typedeaf.Core
         /// entities, querying entities by type or ID, and creating entities from stubs. This class is designed to work
         /// with the <see cref="Scene"/> and <see cref="Entity"/> systems, and it integrates with update and draw loops
         /// for entities that implement the appropriate interfaces.</remarks>
-        public class EntityList : TypeOObject, IHasContext, IHasScene, IHasEntity, IHasParent
+        public class EntityList : TypeOObject, IHasParent
         {
-            Context IHasContext.Context { get; set; }
-            private Context Context { get => (this as IHasContext).Context; set => (this as IHasContext).Context = value; }
+            [TypeOInject]
+            private Context Context { get; set; }
+            [TypeOInject]
             private ILogger Logger { get; set; }
 
             /// <summary>
@@ -30,6 +32,7 @@ namespace TypeOEngine.Typedeaf.Core
             /// <summary>
             /// Gets or sets the entity associated with this instance.
             /// </summary>
+            [TypeOInject(Optional = true)]
             public Entity Entity { get; set; } //TODO: This maybe should change to something else, OwnerEntity or Node?
             
             /// <inheritdoc />

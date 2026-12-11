@@ -1,4 +1,5 @@
-﻿using System.Collections.Concurrent;
+using TypeOEngine.Typedeaf.Core.Attributes;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
@@ -10,7 +11,7 @@ namespace TypeOEngine.Typedeaf.Core
         /// <summary>
         /// Default Logger instance, which writes output and optional log files on a background thread.
         /// </summary>
-        public class DefaultLogger : Logger, IHasContext
+        public class DefaultLogger : Logger
         {
             private const int MaxBatchSize = 4096;
             private const int BatchDelayMilliseconds = 20;
@@ -27,8 +28,8 @@ namespace TypeOEngine.Typedeaf.Core
             private int _signalPending;
             private ExceptionDispatchInfo _writerException;
 
-            Context IHasContext.Context { get; set; }
-            private Context Context { get => (this as IHasContext).Context; set => (this as IHasContext).Context = value; }
+            [TypeOInject]
+            private Context Context { get; set; }
 
             private bool ThrowExceptionOnFatal { get; set; }
             private bool SaveLogs { get; set; }

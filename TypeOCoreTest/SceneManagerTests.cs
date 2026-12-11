@@ -29,7 +29,9 @@ public class SceneManagerTests
         public override void Draw() => Scenes.Draw();
     }
 
-    public sealed class FirstScene : Scene
+    public abstract class LookupScene : Scene { }
+
+    public sealed class FirstScene : LookupScene
     {
         public int UpdateCount { get; private set; }
         public int DrawCount { get; private set; }
@@ -44,7 +46,7 @@ public class SceneManagerTests
         public override void OnEnter(Scene from) => EnteredFrom = from;
     }
 
-    public sealed class SecondScene : Scene
+    public sealed class SecondScene : LookupScene
     {
         public int DrawCount { get; private set; }
         public Scene EnteredFrom { get; private set; }
@@ -191,6 +193,48 @@ public class SceneManagerTests
         }
 
         public override void Draw() { }
+    }
+
+    [Fact]
+    public void GetSceneSelectsExistingScenesWithoutCreatingOrActivatingThem()
+    {
+        var typeO = Assert.IsType<TypeO>(TypeO.Create<TypeOTest.TestGame>("scene-lookup-test")
+            .SetLogger<TypeOTest.TestLogger>(new DefaultLoggerOption()));
+        typeO.Start();
+        var scenes = typeO.Context.Game.Scenes;
+        var count = typeO.Context.ListAllTypeOObjects().Count;
+
+        Assert.Null(scenes.GetScene<FirstScene>());
+        Assert.Null(scenes.GetScene<Scene>());
+        Assert.Equal(count, typeO.Context.ListAllTypeOObjects().Count);
+
+        var first = scenes.CreateScene<FirstScene>();
+        Assert.Same(first, scenes.GetScene<FirstScene>());
+        Assert.Same(first, scenes.GetScene<LookupScene>());
+        Assert.Same(first, scenes.GetScene<Scene>());
+        Assert.Null(scenes.CurrentScene);
+
+        var second = scenes.CreateScene<SecondScene>();
+        Assert.Null(scenes.GetScene<LookupScene>());
+        Assert.Null(scenes.GetScene<Scene>());
+        scenes.SetScene<FirstScene>();
+        Assert.Same(first, scenes.GetScene<LookupScene>());
+        Assert.Same(first, scenes.GetScene<Scene>());
+        Assert.Same(second, scenes.GetScene<SecondScene>());
+        Assert.Same(first, scenes.CurrentScene);
+
+        scenes.SetScene<SecondScene>();
+        Assert.Same(second, scenes.GetScene<LookupScene>());
+        scenes.SetScene<PrecreatedScene>();
+        Assert.Null(scenes.GetScene<LookupScene>());
+        Assert.Same(scenes.CurrentScene, scenes.GetScene<Scene>());
+
+        scenes.ClearScenes();
+        Assert.Null(scenes.GetScene<FirstScene>());
+        Assert.Null(scenes.GetScene<Scene>());
+        scenes.CreateScene<FirstScene>();
+        scenes.CreateScene<SecondScene>();
+        Assert.Null(scenes.GetScene<Scene>());
     }
 
     [Fact]
