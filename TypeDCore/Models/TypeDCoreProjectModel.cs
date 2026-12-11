@@ -101,6 +101,13 @@ namespace TypeDCore.Models
             ).Component;
         }
 
+        public Component CreateEntityData(Project project, string className, string @namespace, Component parentComponent, string icon, List<CustomProperty> customProperties)
+        {
+            @namespace = ProjectModel.TransformNamespaceString(project, @namespace);
+            return ComponentProvider.Create(project, className, @namespace, parentComponent,
+                interfaces: null, icon: icon, customProperties: customProperties).Component;
+        }
+
         public void SetStartScene(Project project, Component scene)
         {
             if (!ComponentModel.IsOfType(scene, typeof(Scene))) return;

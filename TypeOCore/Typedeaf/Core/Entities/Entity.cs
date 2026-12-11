@@ -38,6 +38,8 @@ namespace TypeOEngine.Typedeaf.Core
             public TypeOObject Parent { get; internal set; }
 
             internal EntityList ParentEntityList { get; set; } //TODO: This should change to something else
+            private readonly List<EntityData> _data = new();
+            internal IReadOnlyList<EntityData> OwnedData => _data;
 
             /// <summary>
             /// Gets the draw stack used to manage and render drawable elements.
@@ -73,6 +75,44 @@ namespace TypeOEngine.Typedeaf.Core
             public Entity()
             {
             }
+
+            /// <summary>Creates and initializes a separately owned data child.</summary>
+            public T CreateData<T>(string id = null) where T : EntityData, new()
+                => (T)CreateData(typeof(T), id);
+
+            /// <summary>Creates and initializes a separately owned data child of the specified type.</summary>
+            public EntityData CreateData(Type type, string id = null)
+            {
+                ArgumentNullException.ThrowIfNull(type);
+                if (!typeof(EntityData).IsAssignableFrom(type) || type.IsAbstract || type.GetConstructor(Type.EmptyTypes) == null)
+                    throw new ArgumentException("The data type must be concrete and have a public parameterless constructor.", nameof(type));
+                if (!string.IsNullOrEmpty(id) && _data.Any(data => data.ID == id))
+                    throw new InvalidOperationException($"Entity data with ID '{id}' already exists.");
+                if (Context == null || WillBeDeleted)
+                    throw new InvalidOperationException("The entity must be active in a context to create data.");
+
+                var data = (EntityData)Activator.CreateInstance(type);
+                data.Parent = this;
+                data.ID = id;
+                Context.InitializeObject(data, this);
+                _data.Add(data);
+                return data;
+            }
+
+            /// <summary>Gets an owned data child by its local identifier and type.</summary>
+            public T GetDataByID<T>(string id) where T : EntityData
+                => _data.OfType<T>().FirstOrDefault(data => data.ID == id);
+
+            /// <summary>Destroys an owned data child.</summary>
+            public void DestroyData(EntityData data)
+            {
+                ArgumentNullException.ThrowIfNull(data);
+                if (!_data.Contains(data))
+                    throw new InvalidOperationException("The data is not owned by this entity.");
+                Context.DestroyObject(data);
+            }
+
+            internal void ForgetData(EntityData data) => _data.Remove(data);
 
             /// <summary>
             /// Initializes the drawable and logic managers for the current context.

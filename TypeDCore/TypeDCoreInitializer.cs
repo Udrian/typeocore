@@ -184,6 +184,7 @@ namespace TypeDCore
 
             // Data
             ComponentProvider.AddBaseTypeComponent(CoreComponent.EntityComponent());
+            ComponentProvider.AddBaseTypeComponent(CoreComponent.EntityDataComponent());
             ComponentProvider.AddBaseTypeComponent(CoreComponent.SceneComponent());
             ComponentProvider.AddBaseTypeComponent(CoreComponent.DrawableComponent());
             ComponentProvider.AddBaseTypeComponent(CoreComponent.GameComponent());
@@ -252,6 +253,7 @@ namespace TypeDCore
 
             // Data
             ComponentProvider.RemoveBaseTypeComponent(CoreComponent.EntityComponent());
+            ComponentProvider.RemoveBaseTypeComponent(CoreComponent.EntityDataComponent());
             ComponentProvider.RemoveBaseTypeComponent(CoreComponent.SceneComponent());
             ComponentProvider.RemoveBaseTypeComponent(CoreComponent.DrawableComponent());
             ComponentProvider.RemoveBaseTypeComponent(CoreComponent.GameComponent());
@@ -265,6 +267,7 @@ namespace TypeDCore
             var baseType = hook.BaseComponent?.RootBaseComponent.FullName;
             if (hook.Project != Project || hook.Result != null ||
                 (baseType != null && baseType != typeof(TypeOEngine.Typedeaf.Core.Entities.Entity).FullName &&
+                 baseType != typeof(TypeOEngine.Typedeaf.Core.Entities.EntityData).FullName &&
                  baseType != typeof(TypeOEngine.Typedeaf.Core.Entities.Drawables.Drawable).FullName &&
                  baseType != typeof(TypeOEngine.Typedeaf.Core.Scene).FullName))
                 return;
@@ -529,6 +532,7 @@ namespace TypeDCore
                 hook.Menu.Items.Add(new MenuItem { IsSeparator = true });
                 var root = component.RootBaseComponent.FullName;
                 if (root == typeof(TypeOEngine.Typedeaf.Core.Entities.Entity).FullName ||
+                    root == typeof(TypeOEngine.Typedeaf.Core.Entities.EntityData).FullName ||
                     root == typeof(TypeOEngine.Typedeaf.Core.Scene).FullName ||
                     root == typeof(TypeOEngine.Typedeaf.Core.Entities.Drawables.Drawable).FullName)
                 {

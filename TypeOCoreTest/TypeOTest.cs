@@ -427,6 +427,50 @@ namespace TypeOCoreTest
         }
 
         [Fact]
+        public void EntityDataChildren_AreSeparateAddressableAndCleanedUp()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var context = typeO.Context;
+            var scene = context.Game.Scenes.CreateScene<InjectionScene>();
+            var owner = scene.Entities.Create<DataOwner>("owner");
+            var child = owner.CreateData<TestEntityData>("data");
+
+            Assert.NotSame(owner.Data, child);
+            Assert.Same(owner, child.Parent);
+            Assert.Same(owner, child.Entity);
+            Assert.Same(child, owner.GetDataByID<TestEntityData>("data"));
+            Assert.Same(child, context.GetTypeOObjectByID<TestEntityData>($"{scene.ID}/owner/data"));
+            Assert.Throws<InvalidOperationException>(() => owner.CreateData<TestEntityData>("data"));
+            Assert.Throws<InvalidOperationException>(() => owner.Logics.Create<SharedDataLogic>(pushToUpdateLoop: false));
+
+            var other = scene.Entities.Create<Entity>("other");
+            var otherChild = other.CreateData<TestEntityData>("data");
+            var logic = other.Logics.Create<SharedDataLogic>(pushToUpdateLoop: false);
+            Assert.Same(otherChild, logic.Data);
+            Assert.Same(otherChild, context.GetTypeOObjectByID<TestEntityData>($"{scene.ID}/other/data"));
+            Assert.NotSame(child, otherChild);
+
+            owner.DestroyData(child);
+            Assert.False(child.Initialized);
+            Assert.Equal(1, child.CleanupCount);
+            Assert.Null(owner.GetDataByID<TestEntityData>("data"));
+            Assert.True(owner.Data.Initialized);
+
+            var replacement = owner.CreateData<TestEntityData>("data");
+            owner.Remove();
+            scene.Entities.ProcessRemovals();
+            Assert.False(replacement.Initialized);
+            Assert.Equal(1, replacement.CleanupCount);
+            Assert.False(owner.Data.Initialized);
+            Assert.True(otherChild.Initialized);
+            other.Remove();
+            scene.Entities.ProcessRemovals();
+            Assert.False(otherChild.Initialized);
+        }
+
+        [Fact]
         public void Inject_LogicWithoutOwnerDataCreatesAndCleansUpItsOwnData()
         {
             var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)

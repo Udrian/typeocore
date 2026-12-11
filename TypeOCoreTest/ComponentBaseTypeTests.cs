@@ -1078,6 +1078,39 @@ public class ComponentBaseTypeTests
     }
 
     [Fact]
+    public void EntityDataChildren_AreAllowedOnEntitiesAndGenerateInstanceOverrides()
+    {
+        var entity = CoreComponent.EntityComponent();
+        var scene = CoreComponent.SceneComponent();
+        var entityFilter = new FilterHelper();
+        var sceneFilter = new FilterHelper();
+        entity.Template.ChildrenFilter(entityFilter);
+        scene.Template.ChildrenFilter(sceneFilter);
+        var dataRoot = CoreComponent.EntityDataComponent();
+        Assert.Contains(dataRoot.FullName + ";", entityFilter.Filters);
+        Assert.DoesNotContain(dataRoot.FullName + ";", sceneFilter.Filters);
+
+        var actor = Child("Actor", entity, false);
+        actor.Properties.Add(new Property { Name = "ID", Value = "actor", ReadOnly = true });
+        var data = Child("Stats", dataRoot, true);
+        data.Properties.Add(new Property { Name = "ID", Value = "stats", ReadOnly = true });
+        data.Properties.Add(new Property { Name = "Health", Type = typeof(int), Value = 50 });
+        data.OveriddenProperties.Add(new Property { Name = "Health", Type = typeof(int), Value = 10 });
+        actor.Children.Add(data);
+        actor.DefinitionChildren.Add(data);
+        scene.Children.Add(actor);
+        var generated = GenerateSceneCode(scene);
+        Assert.Contains("GetDataByID<Game.Stats>(\"stats\")", generated);
+        Assert.Contains(".Health = 50;", generated);
+        Assert.DoesNotContain("CreateData<Game.Stats>", generated);
+
+        data.Removed = true;
+        generated = GenerateSceneCode(scene);
+        Assert.Contains(".DestroyData(", generated);
+        Assert.DoesNotContain(".Health = 50;", generated);
+    }
+
+    [Fact]
     public void GameTemplate_AllowsAtMostOneChildPerSceneType()
     {
         var game = CoreComponent.GameComponent();

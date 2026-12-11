@@ -553,8 +553,15 @@ namespace TypeOEngine.Typedeaf.Core
                             DestroyObject(data, visited);
                     }
                 }
+                if (obj is Entity entity)
+                {
+                    foreach (var data in entity.OwnedData.ToArray())
+                        DestroyObject(data, visited);
+                }
                 if (IDToTypeOObjectMap.TryGetValue(key, out var registered) && ReferenceEquals(registered, obj))
                     IDToTypeOObjectMap.Remove(key);
+                if (obj is EntityData ownedData && ownedData.Parent is Entity owner)
+                    owner.ForgetData(ownedData);
             }
 
             private void InjectDependencies(TypeOObject obj, TypeOObject from, bool dataPhase)
@@ -651,6 +658,8 @@ namespace TypeOEngine.Typedeaf.Core
             private List<EntityData> GetOwnerData(TypeOObject owner, Type requestedType)
             {
                 var result = new List<EntityData>();
+                if (owner is Entity entity)
+                    result.AddRange(entity.OwnedData);
                 foreach (var property in DataProperties.GetOrAdd(owner.GetType(), FindDataProperties))
                 {
                     var declaredType = property.PropertyType;

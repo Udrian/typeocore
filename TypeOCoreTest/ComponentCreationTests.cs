@@ -16,6 +16,7 @@ using TypeD.View.TreeNodes;
 using TypeD.ViewModel;
 using TypeDCore.Components;
 using TypeDCore.Code.Entity;
+using TypeDCore.Code.EntityData;
 using TypeDCore.Models.Data.Hooks;
 using TypeDCore.Models.Data.SettingContexts;
 using TypeDCore.Models.Data.PropertyDefinitions;
@@ -528,7 +529,7 @@ public class ComponentCreationTests
         object Get(string name) => type.GetProperty(name).GetValue(viewModel);
         void Set(string name, object value) => type.GetProperty(name).SetValue(viewModel, value);
         var roots = ((IEnumerable<Component>)Get("RootTypes")).ToList();
-        Assert.Equal(new[] { "Entity", "Scene", "Drawable" }, roots.Select(root => root.ClassName));
+        Assert.Equal(new[] { "Entity", "Scene", "Drawable", "EntityData" }, roots.Select(root => root.ClassName));
         Assert.Equal("Game.Entities", Get("ComponentNamespace"));
         Assert.Equal(true, Get("ComponentUpdatable"));
         Assert.Equal(true, Get("ComponentDrawable"));
@@ -781,6 +782,14 @@ public class ComponentCreationTests
         Assert.Equal("component.edit-type", commands[^1].Id);
         Assert.Same(existing, commands[^1].Data.GetType().GetProperty("Component").GetValue(commands[^1].Data));
 
+        var data = new Component { ClassName = "Stats", Namespace = "Game.Actors", BaseInheritedComponent = CoreComponent.EntityDataComponent() };
+        folder.AddNode("Stats", "Stats", data);
+        var dataBrowser = new ComponentTypeBrowserContextMenuOpenedHook(folder.Get("Stats"));
+        initializerType.GetMethod("ComponentTypeBrowserContextMenuOpened", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(initializer, new object[] { dataBrowser });
+        CheckMenu(Assert.Single(dataBrowser.Menu.Items, item => item.Name == "Create _Derived Component"), "Game.Actors");
+        Assert.Same(data, commands[^1].Data.GetType().GetProperty("BaseComponent").GetValue(commands[^1].Data));
+
         var context = new ComponentContextMenuHook { Project = project, Menu = new Menu() };
         initializerType.GetMethod("ComponentContextMenuOpened", BindingFlags.Instance | BindingFlags.NonPublic)
             .Invoke(initializer, new object[] { context });
@@ -937,6 +946,81 @@ public class ComponentCreationTests
     }
 
     [Theory]
+    [InlineData("Entity", true, true)]
+    [InlineData("Scene", false, true)]
+    [InlineData("DrawStack", false, true)]
+    [InlineData("Game", false, false)]
+    public void AddChildCommand_FiltersEntityDataByParentType(string parentType, bool acceptsData, bool acceptsEntity)
+    {
+        var parent = parentType switch
+        {
+            "Entity" => CoreComponent.EntityComponent(),
+            "Scene" => CoreComponent.SceneComponent(),
+            "DrawStack" => CoreComponent.DrawStackComponent(),
+            "Game" => CoreComponent.GameComponent(),
+            _ => throw new ArgumentOutOfRangeException(nameof(parentType))
+        };
+        var selection = DispatchProxy.Create<INodeSelectionModel, CallbackProxy>();
+        ((CallbackProxy)selection).Callback = (method, _) => method.Name switch
+        {
+            "get_SelectedNodes" => new[] { parent },
+            "get_SelectedNode" => parent,
+            _ => null
+        };
+        FilterHelper typeFilter = null;
+        var dialog = DispatchProxy.Create<IEditorDialogModel, CallbackProxy>();
+        ((CallbackProxy)dialog).Callback = (_, args) =>
+        {
+            typeFilter = (FilterHelper)args[1];
+            return Task.FromResult<Component>(null);
+        };
+        var registry = DispatchProxy.Create<IEditorCommandRegistry, CallbackProxy>();
+        ((CallbackProxy)registry).Callback = (_, _) => null;
+        var resources = DispatchProxy.Create<IResourceModel, CallbackProxy>();
+        ((CallbackProxy)resources).Callback = (method, _) =>
+        {
+            var service = method.GetGenericArguments()[0];
+            if (service == typeof(INodeSelectionModel)) return selection;
+            if (service == typeof(IEditorDialogModel)) return dialog;
+            if (service == typeof(IEditorCommandRegistry)) return registry;
+            return null;
+        };
+        var resourceProperty = typeof(ViewModelBase).GetProperty(nameof(ViewModelBase.ResourceModel));
+        var previousResources = resourceProperty.GetValue(null);
+        resourceProperty.SetValue(null, resources);
+        try
+        {
+            var assembly = typeof(CoreComponent).Assembly;
+            var commandType = assembly.GetType("TypeDCore.Commands.AddNodeCommand", true);
+            var command = (CustomCommand)Activator.CreateInstance(commandType, new object[] { resources });
+            var dataType = assembly.GetType("TypeDCore.Commands.Data.AddNodeCommandData", true);
+            var data = Activator.CreateInstance(dataType);
+            dataType.GetProperty("Project").SetValue(data, MakeProject());
+            dataType.GetProperty("Node").SetValue(data, parent);
+            command.Execute(data);
+
+            Assert.NotNull(typeFilter);
+            var dataComponent = new Component
+            {
+                Namespace = "Game",
+                ClassName = "CustomData",
+                BaseInheritedComponent = CoreComponent.EntityDataComponent()
+            };
+            Assert.Equal(!acceptsData, typeFilter.Filter(dataComponent.RootBaseComponent.FullName));
+            Assert.Equal(!acceptsEntity, typeFilter.Filter(CoreComponent.EntityComponent().RootBaseComponent.FullName));
+            if (parentType == "Game")
+                Assert.False(typeFilter.Filter(CoreComponent.SceneComponent().RootBaseComponent.FullName));
+            if (parentType == "Scene")
+                Assert.False(typeFilter.Filter(CoreComponent.DrawStackComponent().RootBaseComponent.FullName));
+        }
+        finally
+        {
+            resourceProperty.SetValue(null, previousResources);
+        }
+    }
+
+    [Theory]
+    [InlineData("EntityData", "CreateEntityData", true, false, true)]
     [InlineData("Entity", "CreateEntity", true, false, true)]
     [InlineData("Scene", "CreateScene", false, false, true)]
     [InlineData("Drawable", "CreateDrawable", true, false, true)]
@@ -947,7 +1031,8 @@ public class ComponentCreationTests
     {
         var initial = CoreComponent.EntityComponent();
         var root = selected == "Scene" ? CoreComponent.SceneComponent()
-            : selected == "Drawable" ? CoreComponent.DrawableComponent() : initial;
+            : selected == "Drawable" ? CoreComponent.DrawableComponent()
+            : selected == "EntityData" ? CoreComponent.EntityDataComponent() : initial;
         var options = new ComponentCreationOptions
         {
             Name = "Example", Namespace = "Custom", ParentComponent = root, BaseType = root.FullName,
@@ -1179,6 +1264,136 @@ public class ComponentCreationTests
     }
 
     private sealed class TestSceneCode(Component component) : TypeDCore.Code.Scene.SceneCode(component)
+    {
+        public (string Source, string Generated) GenerateForTest()
+        {
+            Writer.TargetFile = TypeDFile;
+            InitTypeDClass();
+            Writer.TargetFile = BaseFile;
+            InitClass();
+            Generate();
+            return (BaseFile.Output.ToString(), TypeDFile.Output.ToString());
+        }
+    }
+
+    [Fact]
+    public void EntityDataRoot_IsSelectableAndSupportsDerivedBaseTypes()
+    {
+        var root = CoreComponent.EntityDataComponent();
+        var parent = new Component { Namespace = "Game.Data", ClassName = "Stats", BaseInheritedComponent = root, Template = root.Template };
+        var type = typeof(CoreComponent).Assembly.GetType("TypeDCore.ViewModel.Dialogs.Project.CreateComponentTypeViewModel", true);
+        var view = Activator.CreateInstance(type, new object[] { null, MakeProject(), null, parent, new[] { parent }, new Dictionary<string, string>() });
+
+        Assert.Equal(typeof(TypeOEngine.Typedeaf.Core.Entities.EntityData).FullName, root.FullName);
+        Assert.False(root.Template.CanHaveChildren);
+        var filter = new FilterHelper();
+        root.Template.ChildrenFilter(filter);
+        Assert.True(filter.ExcludeAll);
+        Assert.Same(parent, type.GetProperty("ParentComponent").GetValue(view));
+        Assert.Equal(root.FullName, type.GetProperty("ComponentBaseType").GetValue(view));
+        Assert.Equal("Game.EntityData", type.GetProperty("ComponentNamespace").GetValue(view));
+        Assert.False((bool)type.GetProperty("IsEntity").GetValue(view));
+        Assert.Contains(parent.FullName, (IReadOnlyList<string>)type.GetProperty("BaseTypeSuggestions").GetValue(view));
+        type.GetProperty("ComponentName").SetValue(view, "PlayerStats");
+        Assert.True((bool)type.GetMethod("Validate").Invoke(view, null));
+    }
+
+    [Fact]
+    public void EntityDataCode_CompilesAndRunsInheritedLifecycle()
+    {
+        var root = CoreComponent.EntityDataComponent();
+        var parent = new Component { Namespace = "Game", ClassName = "Stats", BaseInheritedComponent = root };
+        parent.CustomProperties.Add(new CustomProperty { Name = "Health", TypeName = typeof(int).FullName, DefaultValue = 42 });
+        var child = new Component { Namespace = "Game", ClassName = "PlayerStats", BaseInheritedComponent = parent };
+        var (baseSource, baseGenerated) = new TestEntityDataCode(parent).GenerateForTest();
+        var (derivedSource, derivedGenerated) = new TestEntityDataCode(child).GenerateForTest();
+        derivedSource = derivedSource
+            .Replace("protected override void InternalInitialize()", "public int InitCount { get; private set; }\nprotected override void InternalInitialize()")
+            .Replace("base.InternalInitialize();", "base.InternalInitialize(); InitCount++;");
+
+        var ownerSource = """
+            namespace Game
+            {
+                class Owner : TypeOEngine.Typedeaf.Core.Engine.TypeOObject
+                {
+                    [TypeOEngine.Typedeaf.Core.Attributes.TypeOInject]
+                    public PlayerStats Data { get; set; }
+                    protected override void Initialize() { }
+                    protected override void Cleanup() { }
+                }
+            }
+            """;
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+            .Split(Path.PathSeparator)
+            .Select(path => MetadataReference.CreateFromFile(path))
+            .Append(MetadataReference.CreateFromFile(typeof(TypeOEngine.Typedeaf.Core.Entities.EntityData).Assembly.Location));
+        var compilation = CSharpCompilation.Create("GeneratedEntityData",
+            new[] { baseSource, baseGenerated, derivedSource, derivedGenerated, ownerSource }.Select(source => CSharpSyntaxTree.ParseText(source)),
+            references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assembly = new MemoryStream();
+        var result = compilation.Emit(assembly);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        var generatedAssembly = Assembly.Load(assembly.ToArray());
+        var type = generatedAssembly.GetType("Game.PlayerStats", throwOnError: true);
+        Assert.NotNull(type.GetConstructor(Type.EmptyTypes));
+        var ownerType = generatedAssembly.GetType("Game.Owner", throwOnError: true);
+        var owner = (TypeOEngine.Typedeaf.Core.Engine.TypeOObject)Activator.CreateInstance(ownerType);
+        var engine = (TypeOEngine.Typedeaf.Core.Engine.TypeO)TypeOEngine.Typedeaf.Core.Engine.TypeO.Create<TypeOTest.TestGame>("EntityData test");
+        engine.Start();
+        engine.Context.InitializeObject(owner);
+        var instance = Assert.IsAssignableFrom<TypeOEngine.Typedeaf.Core.Entities.EntityData>(ownerType.GetProperty("Data").GetValue(owner));
+        Assert.True(instance.Initialized);
+        Assert.Equal(42, type.GetProperty("Health").GetValue(instance));
+        Assert.Equal(1, type.GetProperty("InitCount").GetValue(instance));
+        engine.Context.DestroyObject(owner);
+        Assert.False(instance.Initialized);
+    }
+
+    [Fact]
+    public void EntityDataChild_GeneratedEntityCreatesPublicOwnedInstance()
+    {
+        var dataRoot = CoreComponent.EntityDataComponent();
+        var dataType = new Component { Namespace = "Game", ClassName = "Stats", BaseInheritedComponent = dataRoot };
+        dataType.CustomProperties.Add(new CustomProperty { Name = "Health", TypeName = typeof(int).FullName, DefaultValue = 42 });
+        var entityType = new Component { Namespace = "Game", ClassName = "Actor", BaseInheritedComponent = CoreComponent.EntityComponent() };
+        var child = new Component { Namespace = "Game", ClassName = "Stats", BaseInheritedComponent = dataRoot, Public = true };
+        child.Properties.Add(new Property { Name = "ID", Value = "stats", ReadOnly = true });
+        child.Properties.Add(new Property { Name = "Health", Type = typeof(int), Value = 75 });
+        entityType.Children.Add(child);
+
+        var (dataSource, dataGenerated) = new TestEntityDataCode(dataType).GenerateForTest();
+        var (entitySource, entityGenerated) = new TestEntityCode(entityType).GenerateForTest();
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+            .Split(Path.PathSeparator)
+            .Select(path => MetadataReference.CreateFromFile(path))
+            .Append(MetadataReference.CreateFromFile(typeof(TypeOEngine.Typedeaf.Core.Entities.Entity).Assembly.Location));
+        var compilation = CSharpCompilation.Create("GeneratedEntityDataChild",
+            new[] { dataSource, dataGenerated, entitySource, entityGenerated }.Select(source => CSharpSyntaxTree.ParseText(source)),
+            references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assembly = new MemoryStream();
+        var result = compilation.Emit(assembly);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        var actorType = Assembly.Load(assembly.ToArray()).GetType("Game.Actor", throwOnError: true);
+        var engine = (TypeOEngine.Typedeaf.Core.Engine.TypeO)TypeOEngine.Typedeaf.Core.Engine.TypeO.Create<TypeOTest.TestGame>("EntityData child test");
+        engine.Start();
+        var scene = engine.Context.Game.Scenes.CreateScene<TypeOTest.InjectionScene>();
+        var actor = scene.Entities.Create(actorType, "actor");
+        var data = actorType.GetProperty("Stats").GetValue(actor);
+        Assert.Same(data, actor.GetDataByID<TypeOEngine.Typedeaf.Core.Entities.EntityData>("stats"));
+        Assert.Equal(75, data.GetType().GetProperty("Health").GetValue(data));
+        Assert.Same(data, engine.Context.GetTypeOObjectByID<TypeOEngine.Typedeaf.Core.Entities.EntityData>($"{scene.ID}/actor/stats"));
+        actor.DestroyData((TypeOEngine.Typedeaf.Core.Entities.EntityData)data);
+        Assert.Null(actorType.GetProperty("Stats").GetValue(actor));
+        var replacement = actor.CreateData(data.GetType(), "stats");
+        Assert.Same(replacement, actorType.GetProperty("Stats").GetValue(actor));
+        actor.Remove();
+        scene.Entities.ProcessRemovals();
+        Assert.False(replacement.Initialized);
+    }
+
+    private sealed class TestEntityDataCode(Component component) : EntityDataCode(component)
     {
         public (string Source, string Generated) GenerateForTest()
         {

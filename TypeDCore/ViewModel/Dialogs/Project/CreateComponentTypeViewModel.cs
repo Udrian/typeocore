@@ -51,7 +51,8 @@ namespace TypeDCore.ViewModel.Dialogs.Project
         {
             CoreComponent.EntityComponent(),
             CoreComponent.SceneComponent(),
-            CoreComponent.DrawableComponent()
+            CoreComponent.DrawableComponent(),
+            CoreComponent.EntityDataComponent()
         };
 
         public Component SelectedRoot
@@ -397,6 +398,8 @@ namespace TypeDCore.ViewModel.Dialogs.Project
                 return "Entities";
             if (root.FullName == typeof(TypeOEngine.Typedeaf.Core.Scene).FullName)
                 return "Scenes";
+            if (root.FullName == typeof(TypeOEngine.Typedeaf.Core.Entities.EntityData).FullName)
+                return "EntityData";
             return "Drawables";
         }
     }

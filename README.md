@@ -29,6 +29,16 @@ are configuration errors even when optional.
 
 ## Entity data
 
+In TypeDitor, select **EntityData** in the Create Component dialog to create an
+entity data type or derive one from an existing entity data component. Add custom
+properties there and implement `InternalInitialize` and `Cleanup` in its generated
+source. Entity data components are leaf types and can be added as children of an
+entity. Each child creates a separate owned data instance, including when the
+entity also has an injected property of the same type. Public child nodes expose
+their instances to game code. Data children are initialized during entity
+initialization, and their editor property overrides are applied afterward.
+They are cleaned up with their entity.
+
 Derive data from `EntityData` and mark the owner's writable concrete data
 property with `[TypeOInject]`. TypeO creates a separate instance for each owner,
 injects its dependencies, and calls its protected `Initialize` before the owner's
@@ -45,7 +55,7 @@ by the data class. If the owner has no data, a concrete data property on the
 logic creates data owned by that logic instead. A logic that owns its data must
 inject `Context` and call `Context.DestroyObject(data)` in its `Cleanup`;
 destroying logic never automatically cleans its data, which may be shared.
-Multiple matching instances or an incompatible owner cause an injection error. TypeO finds the
+Multiple matching instances (including data children) or an incompatible owner cause an injection error. TypeO finds the
 current data value by reflecting over the owner's data properties, including
 private, inherited, and unmarked properties.
 

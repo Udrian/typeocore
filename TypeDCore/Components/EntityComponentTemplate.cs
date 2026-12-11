@@ -25,6 +25,7 @@ namespace TypeDCore.Components
         {
             filter.Filters += $"{typeof(Drawable).FullName};";
             filter.Filters += $"{typeof(Entity).FullName};";
+            filter.Filters += $"{typeof(EntityData).FullName};";
         }
     }
 }
