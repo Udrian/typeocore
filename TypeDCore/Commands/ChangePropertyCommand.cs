@@ -38,10 +38,10 @@ namespace TypeDCore.Commands
             return parameter?.Project != null
                 && (parameter.Component ?? NodeSelectionModel.SelectedNode) is { ReadOnly: false }
                 && parameter.Property != null
-                && !parameter.Property.ReadOnly
+                && !(parameter.Component ?? NodeSelectionModel.SelectedNode).IsPropertyReadOnly(parameter.Property)
                 && (parameter.AdditionalChanges == null || parameter.AdditionalChanges.All(change =>
                     change != null && change.Project == parameter.Project && change.Component is { ReadOnly: false, Removed: false }
-                    && change.Property != null && !change.Property.ReadOnly
+                    && change.Property != null && !change.Component.IsPropertyReadOnly(change.Property)
                     && change.Component.Properties.Contains(change.Property)
                     && change.AdditionalChanges == null && !change.ApplyToSelection))
                 && (parameter.AdditionalChanges == null || (!parameter.ApplyToSelection
@@ -65,7 +65,7 @@ namespace TypeDCore.Commands
                 foreach (var other in NodeSelectionModel.SelectedNodes.Where(node => !ReferenceEquals(node, component) && !node.ReadOnly))
                 {
                     var otherProperty = other.Properties.FirstOrDefault(p => p.Name == property.Name && p.Type == property.Type);
-                    if (otherProperty != null && !otherProperty.ReadOnly)
+                    if (otherProperty != null && !other.IsPropertyReadOnly(otherProperty))
                         targets.Add((other, otherProperty, otherProperty.Value, newValue));
                 }
             }

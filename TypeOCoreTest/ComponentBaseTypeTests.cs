@@ -1096,12 +1096,20 @@ public class ComponentBaseTypeTests
         data.Properties.Add(new Property { Name = "ID", Value = "stats", ReadOnly = true });
         data.Properties.Add(new Property { Name = "Health", Type = typeof(int), Value = 50 });
         data.OveriddenProperties.Add(new Property { Name = "Health", Type = typeof(int), Value = 10 });
+        var metadata = new ExtractPropertiesHook(data);
+        typeof(CoreComponent).Assembly.GetType("TypeDCore.Models.EntityDataTemplateModel", true)
+            .GetMethod("AddEditorProperty", BindingFlags.Static | BindingFlags.NonPublic)
+            .Invoke(null, new object[] { metadata });
+        data.Properties.AddRange(metadata.Properties);
+        metadata.Properties.Single().Value = "template-id";
         actor.Children.Add(data);
         actor.DefinitionChildren.Add(data);
         scene.Children.Add(actor);
         var generated = GenerateSceneCode(scene);
         Assert.Contains("GetDataByID<Game.Stats>(\"stats\")", generated);
         Assert.Contains(".Health = 50;", generated);
+        Assert.DoesNotContain("$TypeD.EntityDataTemplate", generated);
+        Assert.True(data.IsPropertyReadOnly(data.Properties.Single(property => property.Name == "Health")));
         Assert.DoesNotContain("CreateData<Game.Stats>", generated);
 
         data.Removed = true;

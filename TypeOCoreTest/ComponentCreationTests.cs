@@ -819,6 +819,9 @@ public class ComponentCreationTests
         var addPropertyType = assembly.GetType("TypeDCore.Commands.AddCustomPropertyCommand", true);
         initializerType.GetProperty("AddCustomPropertyCommand", BindingFlags.Instance | BindingFlags.NonPublic)
             .SetValue(initializer, RuntimeHelpers.GetUninitializedObject(addPropertyType));
+        var templateCommandType = assembly.GetType("TypeDCore.Commands.SetEntityDataTemplateCommand", true);
+        initializerType.GetProperty("SetEntityDataTemplateCommand", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(initializer, RuntimeHelpers.GetUninitializedObject(templateCommandType));
         object executedData = null;
         var registry = DispatchProxy.Create<IEditorCommandRegistry, CallbackProxy>();
         ((CallbackProxy)registry).Callback = (_, args) => { executedData = args[1]; return true; };
@@ -834,6 +837,10 @@ public class ComponentCreationTests
         }
 
         Assert.DoesNotContain(CreateMenu(drawable).Items, item => item.Name == "_Add Child Node");
+        var data = CoreComponent.EntityDataComponent();
+        typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(data, entity);
+        Assert.Contains(CreateMenu(data).Items, item => item.Name == "Set EntityData _Template...");
+        Assert.DoesNotContain(CreateMenu(drawable).Items, item => item.Name == "Set EntityData _Template...");
         var add = Assert.Single(CreateMenu(entity).Items, item => item.Name == "_Add Child Node");
         add.Click(project);
         Assert.Same(entity, executedData.GetType().GetProperty("Node").GetValue(executedData));

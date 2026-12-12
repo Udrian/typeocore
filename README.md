@@ -39,6 +39,23 @@ their instances to game code. Data children are initialized during entity
 initialization, and their editor property overrides are applied afterward.
 They are cleaned up with their entity.
 
+Open **View > Panels > Data** to see placed entity data children in a table. Choose an exact
+EntityData type, then edit its properties (except ID and Name) using the same editors and undo history
+as the properties panel. Search by entity path, data ID, or value, and select a
+namespace to restrict the owning components to that namespace and its children.
+Drag a column divider to resize it, or double-click it to fit its contents.
+Repeated inherited placements are shown only in their closest component
+definition, even when a namespace or search filter is applied. Entity definitions
+themselves and live runtime instances are not listed.
+
+Switch the Data panel to **Data templates** to add and edit named templates for the
+selected exact EntityData type. In **Edit instances**, select a template in a row,
+or right-click an EntityData node and choose **Set EntityData Template**. Linked
+fields are read-only and follow template edits; select **No template** or use
+**Unlink EntityData Template** to edit the instance independently. Templates are
+stored in the project's `TypeO/editor/entity-data-templates.json`; the editor
+writes their applied values to component data and generated game code.
+
 Derive data from `EntityData` and mark the owner's writable concrete data
 property with `[TypeOInject]`. TypeO creates a separate instance for each owner,
 injects its dependencies, and calls its protected `Initialize` before the owner's
