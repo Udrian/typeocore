@@ -2,6 +2,7 @@
 using System.Runtime.ExceptionServices;
 using System.Collections.Concurrent;
 using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Engine.Hardwares;
 using TypeOEngine.Typedeaf.Core.Engine.Hardwares.Interfaces;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics;
@@ -44,6 +45,8 @@ namespace TypeOEngine.Typedeaf.Core
             private readonly ConcurrentDictionary<Type, PropertyInfo[]> DataProperties = new();
             /// <summary>Gets the logger used by this context.</summary>
             public Logger Logger { get; internal set; }
+            /// <summary>Gets the event manager that sends global and local events between this context's objects.</summary>
+            public EventManager Events { get; } = new EventManager();
             internal DrawThreadPool DrawWorkers { get; private set; }
 
             private readonly AutoResetEvent _updateRequested = new(false);
@@ -412,6 +415,8 @@ namespace TypeOEngine.Typedeaf.Core
 
             private bool UpdateFrame(double dt)
             {
+                Events.DispatchQueued();
+
                 foreach (var module in Modules)
                     UpdateComponent(module as IUpdatable, dt);
 
@@ -505,6 +510,7 @@ namespace TypeOEngine.Typedeaf.Core
                     obj.ID = Guid.NewGuid().ToString();
                 }
                 IDToTypeOObjectMap.Add((obj is IHasParent parent ? parent.FullParentPath : string.Empty) + obj.ID, obj);
+                Events.Attach(obj);
 
                 InjectDependencies(obj, from, dataPhase: true);
 
@@ -560,6 +566,7 @@ namespace TypeOEngine.Typedeaf.Core
                 }
                 if (IDToTypeOObjectMap.TryGetValue(key, out var registered) && ReferenceEquals(registered, obj))
                     IDToTypeOObjectMap.Remove(key);
+                Events.Detach(obj);
                 if (obj is EntityData ownedData && ownedData.Parent is Entity owner)
                     owner.ForgetData(ownedData);
             }

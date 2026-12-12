@@ -76,6 +76,40 @@ Multiple matching instances (including data children) or an incompatible owner c
 current data value by reflecting over the owner's data properties, including
 private, inherited, and unmarked properties.
 
+## Events
+
+Define an event by deriving from `TypeOEngine.Typedeaf.Core.Engine.Events.TypeOEvent`.
+Every `TypeOObject` has an `Events` endpoint; subscribe and send from `Initialize`
+(sending and global subscriptions need the object to be initialized in a context).
+
+```csharp
+public class PlayerDied : TypeOEvent { public int Score { get; init; } }
+
+protected override void Initialize()
+{
+    Events.SubscribeGlobal<PlayerDied>(e => ShowGameOver(e.Score)); // from anywhere in the game
+    Events.Subscribe<Hit>(e => Health -= e.Damage);                  // routed to this object
+}
+
+Events.EmitGlobal(new PlayerDied { Score = 10 });
+Events.Emit(new Hit { Damage = 1 }, EventRoute.Parent | EventRoute.Siblings);
+```
+
+Local events travel along `EventRoute` flags in the order `Self`, `Parent` (the
+direct `IHasParent.Parent`), `Siblings` (other children of that parent) and
+`Descendants` (depth first). Local and global subscriptions are separate: global
+subscribers never receive local events and vice versa. Handlers subscribed to a
+base event type also receive derived events. Setting `Handled` stops further
+delivery, and `Emit`/`EmitGlobal` return whether the event was handled.
+
+`Emit` and `EmitGlobal` call handlers immediately on the calling thread. `Queue`
+and `QueueGlobal` defer delivery to the start of the next frame on the update
+thread (`Context.Events.DispatchQueued`); events queued while dispatching wait for
+the following frame, and queued local events are dropped if their sender is cleaned
+up first. Subscriptions return an `IDisposable` and are removed automatically when
+the object is cleaned up or destroyed. `Context.Events` can also send and subscribe
+to global events without an owning object; dispose those subscriptions yourself.
+
 ## Scene lifecycle
 
 `SceneManager.GetScene<S>()` (or `GetScene(Type)`) only looks up existing scenes,

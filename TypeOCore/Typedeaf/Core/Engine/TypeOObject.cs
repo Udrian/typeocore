@@ -1,4 +1,5 @@
 ﻿using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 
 namespace TypeOEngine.Typedeaf.Core
 {
@@ -26,6 +27,16 @@ namespace TypeOEngine.Typedeaf.Core
             /// </summary>
             public bool Initialized { get; internal set; }
 
+            private ObjectEvents _events;
+
+            /// <summary>
+            /// Gets the event endpoint used to subscribe to and send local and global events from this object.
+            /// </summary>
+            public ObjectEvents Events => _events ?? LazyInitializer.EnsureInitialized(ref _events, () => new ObjectEvents(this));
+
+            internal ObjectEvents EventsIfCreated => _events;
+            internal EventManager EventManager { get; set; }
+
             internal void DoInitialize()
             {
                 Initialize();
@@ -41,6 +52,7 @@ namespace TypeOEngine.Typedeaf.Core
             {
                 Cleanup();
                 Initialized = false;
+                EventManager?.Detach(this);
             }
 
             /// <summary>
