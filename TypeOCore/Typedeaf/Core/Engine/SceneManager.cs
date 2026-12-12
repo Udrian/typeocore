@@ -9,6 +9,10 @@ namespace TypeOEngine.Typedeaf.Core.Engine
     /// <summary>Creates, stores, and switches between a game's scenes.</summary>
     public class SceneManager : TypeOObject
     {
+        /// <summary>Gets the global signal emitted when the active scene changes.</summary>
+        [TypeOEvent(Global = true)]
+        public EventSignal<SceneChangedEvent> SceneChanged { get; private set; }
+
         /// <summary>Gets the context associated with this scene manager.</summary>
         [TypeOInject]
         protected Context Context { get; set; }
@@ -163,7 +167,7 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             CurrentScene = toScene;
             fromScene?.OnExit(toScene);
             toScene?.OnEnter(fromScene);
-            Events.EmitGlobal(new SceneChangedEvent(fromScene, toScene));
+            SceneChanged.Emit(new SceneChangedEvent(fromScene, toScene));
 
             return Scenes[type];
         }
@@ -179,7 +183,7 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             CurrentScene = toScene;
             fromScene?.OnExit(toScene);
             toScene?.OnEnter(fromScene);
-            Events.EmitGlobal(new SceneChangedEvent(fromScene, toScene));
+            SceneChanged.Emit(new SceneChangedEvent(fromScene, toScene));
 
             return Scenes[typeof(S)] as S;
         }

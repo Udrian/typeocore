@@ -932,7 +932,7 @@ public class ComponentCreationTests
             var assembly = typeof(CoreComponent).Assembly;
             var commandType = assembly.GetType("TypeDCore.Commands.AddNodeCommand", true);
             var command = (CustomCommand)Activator.CreateInstance(commandType, new object[] { resources });
-            var dataType = assembly.GetType("TypeDCore.Commands.Data.AddNodeCommandData", true);
+            var dataType = typeof(AddNodeCommandData);
             var data = Activator.CreateInstance(dataType);
             dataType.GetProperty("Project").SetValue(data, MakeProject());
             dataType.GetProperty("Node").SetValue(data, drawable);
@@ -1000,7 +1000,7 @@ public class ComponentCreationTests
             var assembly = typeof(CoreComponent).Assembly;
             var commandType = assembly.GetType("TypeDCore.Commands.AddNodeCommand", true);
             var command = (CustomCommand)Activator.CreateInstance(commandType, new object[] { resources });
-            var dataType = assembly.GetType("TypeDCore.Commands.Data.AddNodeCommandData", true);
+            var dataType = typeof(AddNodeCommandData);
             var data = Activator.CreateInstance(dataType);
             dataType.GetProperty("Project").SetValue(data, MakeProject());
             dataType.GetProperty("Node").SetValue(data, parent);
@@ -1019,6 +1019,21 @@ public class ComponentCreationTests
                 Assert.False(typeFilter.Filter(CoreComponent.SceneComponent().RootBaseComponent.FullName));
             if (parentType == "Scene")
                 Assert.False(typeFilter.Filter(CoreComponent.DrawStackComponent().RootBaseComponent.FullName));
+            ((AddNodeCommandData)data).Definition = dataComponent;
+            Assert.Equal(acceptsData, command.CanExecute(data));
+            ((AddNodeCommandData)data).Definition = new Component
+            {
+                Namespace = "Game", ClassName = "CustomEntity", BaseInheritedComponent = CoreComponent.EntityComponent()
+            };
+            Assert.Equal(acceptsEntity, command.CanExecute(data));
+            parent.ReadOnly = true;
+            Assert.False(command.CanExecute(data));
+            parent.ReadOnly = false;
+            parent.Removed = true;
+            Assert.False(command.CanExecute(data));
+            parent.Removed = false;
+            ((AddNodeCommandData)data).Definition = parent;
+            Assert.False(command.CanExecute(data));
         }
         finally
         {

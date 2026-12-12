@@ -1,5 +1,6 @@
 using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
@@ -24,6 +25,14 @@ namespace TypeOEngine.Typedeaf.Core
         /// systems.</remarks>
         public class Entity : TypeOObject, IHasEntities, IHasParent
         {
+            /// <summary>Gets the signal emitted when a child is initialized.</summary>
+            [TypeOEvent]
+            public EventSignal<ChildAddedEvent> ChildAdded { get; private set; }
+
+            /// <summary>Gets the signal emitted when a child is cleaned up or destroyed.</summary>
+            [TypeOEvent]
+            public EventSignal<ChildRemovedEvent> ChildRemoved { get; private set; }
+
             [TypeOInject]
             internal Context Context { get; set; }
 

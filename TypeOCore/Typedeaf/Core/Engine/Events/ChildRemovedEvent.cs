@@ -1,7 +1,7 @@
 namespace TypeOEngine.Typedeaf.Core.Engine.Events
 {
     /// <summary>
-    /// Local event sent from a child to its parent (<see cref="EventRoute.Parent"/>) when the child is cleaned up or
+    /// Local event emitted by a parent when a child is cleaned up or
     /// destroyed. The child's own cleanup has already run.
     /// </summary>
     public class ChildRemovedEvent : TypeOEvent

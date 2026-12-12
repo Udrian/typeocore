@@ -1,0 +1,18 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="TypeDCore.View.Panels.EventsPanel"
+             GotFocus="Panel_GotFocus">
+    <Grid RowDefinitions="*,Auto" Margin="8" RowSpacing="6">
+        <Border x:Name="GraphViewport" Background="#18232E" ClipToBounds="True"
+                SizeChanged="Viewport_SizeChanged"
+                PointerPressed="Viewport_Pressed" PointerMoved="Canvas_Moved" PointerReleased="Canvas_Released"
+                PointerWheelChanged="Viewport_WheelChanged" PointerCaptureLost="Viewport_CaptureLost">
+            <Grid>
+                <Path x:Name="MinorGrid" Stroke="#283746" StrokeThickness="1" IsHitTestVisible="False"/>
+                <Path x:Name="MajorGrid" Stroke="#354A5F" StrokeThickness="1" IsHitTestVisible="False"/>
+                <Canvas x:Name="GraphCanvas" Background="Transparent" RenderTransformOrigin="0,0"/>
+            </Grid>
+        </Border>
+        <TextBlock x:Name="ValidationMessage" Grid.Row="1" Foreground="Orange" TextWrapping="Wrap"/>
+    </Grid>
+</UserControl>

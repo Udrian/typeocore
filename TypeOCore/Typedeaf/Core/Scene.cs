@@ -1,6 +1,7 @@
 using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
@@ -20,6 +21,18 @@ namespace TypeOEngine.Typedeaf.Core
     /// handle transitions between scenes. </para></remarks>
     public abstract class Scene : TypeOObject, IHasEntities
     {
+        /// <summary>Gets the signal emitted when a child is initialized.</summary>
+        [TypeOEvent]
+        public EventSignal<ChildAddedEvent> ChildAdded { get; private set; }
+
+        /// <summary>Gets the signal emitted when a child is cleaned up or destroyed.</summary>
+        [TypeOEvent]
+        public EventSignal<ChildRemovedEvent> ChildRemoved { get; private set; }
+
+        /// <summary>Gets the global signal emitted when the active scene changes.</summary>
+        [TypeOEvent(Global = true)]
+        public EventSignal<SceneChangedEvent> SceneChanged { get; private set; }
+
         [TypeOInject]
         private Context Context { get; set; }
 

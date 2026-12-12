@@ -1,5 +1,6 @@
 using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
@@ -16,6 +17,14 @@ namespace TypeOEngine.Typedeaf.Core
     /// lifecycle of the game. The <see cref="Exit"/> method can be used to terminate the game gracefully.</remarks>
     public abstract class Game : TypeOObject
     {
+        /// <summary>Gets the global signal emitted after the game is initialized.</summary>
+        [TypeOEvent(Global = true)]
+        public EventSignal<GameStartedEvent> GameStarted { get; private set; }
+
+        /// <summary>Gets the global signal emitted before game cleanup.</summary>
+        [TypeOEvent(Global = true)]
+        public EventSignal<GameExitingEvent> GameExiting { get; private set; }
+
         [TypeOInject]
         private Context Context { get; set; }
 

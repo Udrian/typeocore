@@ -15,6 +15,14 @@ namespace TypeOEngine.Typedeaf.Core
             [TypeOProperty("Gets or sets a value indicating whether the component is hidden.", false, Group = "Rendering")]
             public bool Hidden { get; set; }
 
+            /// <summary>Hides this drawable when an event reaches the input.</summary>
+            [TypeOEventHandler]
+            public void Hide() => Hidden = true;
+
+            /// <summary>Shows this drawable when an event reaches the input.</summary>
+            [TypeOEventHandler]
+            public void Show() => Hidden = false;
+
             /// <summary>
             /// Gets or sets the draw order of the object.
             /// </summary>

@@ -4,7 +4,7 @@ using TypeD.Models.Data;
 namespace TypeDCore.Code.EntityData
 {
     /// <summary>Generates the source and designer code for entity data components.</summary>
-    public class EntityDataCode : ComponentTypeCode
+    public class EntityDataCode : EventComponentCode
     {
         /// <inheritdoc />
         public override Type TypeOBaseType => typeof(TypeOEngine.Typedeaf.Core.Entities.EntityData);

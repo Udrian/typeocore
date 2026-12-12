@@ -1,7 +1,7 @@
 namespace TypeOEngine.Typedeaf.Core.Engine.Events
 {
     /// <summary>
-    /// Local event sent from a newly initialized object to its parent (<see cref="EventRoute.Parent"/>). Children are
+    /// Local event emitted by a parent when a child is initialized. Children are
     /// any objects whose <see cref="Interfaces.IHasParent.Parent"/> is the receiver, such as entities, drawables,
     /// logics, entity data and internal managers.
     /// </summary>

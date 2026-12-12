@@ -217,7 +217,7 @@ namespace TypeOEngine.Typedeaf.Core
                 Logger.Log($"Game of type '{Game.GetType().FullName}' loaded");
 
                 Logger.Log($"Everything loaded successfully, spinning up game loop");
-                Game.Events.EmitGlobal(new GameStartedEvent());
+                Game.GameStarted.Emit(new GameStartedEvent());
                 if (ExitApplication)
                 {
                     Cleanup();
@@ -472,7 +472,7 @@ namespace TypeOEngine.Typedeaf.Core
                 Logger.Log("Exiting game, initiating cleanup");
 
                 if (Game.Initialized)
-                    Game.Events.EmitGlobal(new GameExitingEvent());
+                    Game.GameExiting.Emit(new GameExitingEvent());
 
                 //Cleanup
                 Game.DoCleanup();

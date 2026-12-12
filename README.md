@@ -78,47 +78,190 @@ private, inherited, and unmarked properties.
 
 ## Events
 
-Define an event by deriving from `TypeOEngine.Typedeaf.Core.Engine.Events.TypeOEvent`.
-Every `TypeOObject` has an `Events` endpoint; subscribe and send from `Initialize`
-(sending and global subscriptions need the object to be initialized in a context).
+### Editor event graph
+
+Open **View > Panels > Events**, then open or focus an Entity, Scene,
+Drawable, or EntityData component. The graph shows the component and all of its
+descendants (a Scene therefore shows its entire component tree).
+
+- Node titles show the component icon and name first, with its type and ID
+  path afterward. Each node lists only its public, inherited `EventSignal<T>`
+  properties marked with `[TypeOEvent]`, even without connections. Ports show the
+  property name and payload type; tooltips show the global or local scope.
+  Build the game after adding or changing signal properties so the editor can
+  discover them; before a class is built, only its loaded base class's signals
+  are available. Each node's visibility button uses a list icon for all events
+  and a filter icon for connected events only. Its tooltip describes the current
+  mode and what clicking will do. This per-node setting is saved with the
+  layout and supports undo/redo; hiding ports never removes connections.
+- Drag an event output to another node's **Handle** input to create a connection.
+- Attributed input handlers appear on the left of component nodes, alongside
+  outputs on the right. Drag an output to a named input to invoke that target's
+  method. Parameterless inputs accept any payload; typed inputs accept their
+  payload type and derived types. Incompatible connections are rejected.
+  Right-click an input to disconnect its incoming connections. Connected-only
+  mode filters both inputs and outputs.
+- `IDrawable` exposes **Hide** and **Show**, which change `Hidden`. `IUpdatable`
+  exposes **Pause** and **Unpause**, which change `Pause`. Scene implements both:
+  its drawable visibility maps to its existing `Hide` property. These inputs do
+  not prevent queued events from resuming a paused target.
+- The **Global** node is always included, even without saved layout or
+  connections, and cannot be deleted. It lists exposed global signals and can
+  be moved and resized like other nodes.
+- Title bars are blue for the opened component, green for children, and purple
+  for the global node.
+- Right-click a component's title bar for the same context menu as in the
+  Component Explorer, including actions contributed by editor modules.
+- Drag node headers to arrange the graph, and their bottom-right handles to
+  resize them. Sizes are saved with the layout and support undo/redo. Nodes cannot
+  shrink below the size needed to keep their visible ports displayed; connections
+  follow the node's right edge when its width changes. Right-click a port to disconnect
+  its events. Edits and positions support
+  undo/redo.
+- Use the mouse wheel to zoom around the pointer and hold the middle mouse button
+  to pan, just like the viewer. The graph has no canvas edges: navigation and node
+  placement extend in every direction, including negative coordinates.
+- The canvas has a dark blue-gray background with minor and major grid lines that
+  follow zoom and pan. Grid spacing coarsens when zooming out to stay readable.
+- Context menus open
+  at the click position and resize to their items, including on repeated openings.
+- Drag a component definition from the Component Browser onto a graph node to add
+  it as that node's child, or onto the background to add it to the opened component.
+  Drops use the normal add-child command, child filters, and undo/redo.
+
+Connections store the signal property name, payload type, and named target input in the component
+JSON's `EventGraph`, alongside the layout. Legacy type-only connections are
+migrated when exactly one exposed signal matches; ambiguous or missing matches
+remain visible as validation errors and must be disconnected and rewired.
+Subscriptions
+are generated in the opened component's initialization, after its children exist.
+Endpoints are resolved once through the normal object managers and captured as
+direct references; event delivery does not search the component tree.
+Named input connections call the target's existing method without generating
+partial handler stubs. The existing **Handle** port remains compatible with
+generated-handler connections. For those connections, empty partial handler implementations are added once to its user `.cs` file when
+code is saved; put your response there. A handler targeting a descendant receives
+that instance as `target`, followed by the event as `e`. Disconnecting a handler
+keeps its implementation and declaration, without subscribing it, so user code is
+never deleted and undo does not break compilation.
+
+A regular node's ports subscribe directly to its exposed signals. Local signals
+notify only their own subscribers; they never propagate to parents, siblings,
+or children, even if those objects expose identically named signals.
+Global signals are shared by name and compatible payload type throughout the
+game. Use explicit graph connections or direct subscriptions to communicate
+with other objects.
+Child-added/removed signals are exposed only by
+child-owning `IHasEntities` components (Scene and Entity), not by every TypeOObject.
+They belong on the parent's endpoint. Initial child creation occurs before graph
+subscriptions are installed,
+so those initial notifications are not replayed. Subscriptions are removed when
+the graph owner or source is cleaned up. Missing nodes/types remain visible as
+validation errors; remove or repair their connections before regenerating code.
+
+### Runtime API
+
+Expose custom inputs with `TypeOEventHandlerAttribute` on public instance `void`
+methods. Use no parameters, or one parameter derived from `TypeOEvent`. An
+optional attribute name overrides the method name; input names must be unique.
+Inherited methods and attributed interface implementations are discovered too.
+Build the game after adding or changing custom input methods. Defaults declared
+by the component's interfaces are available before its class is built.
 
 ```csharp
-public class PlayerDied : TypeOEvent { public int Score { get; init; } }
+[TypeOEventHandler]
+public void HideWhenTriggered() => Hidden = true;
 
-protected override void Initialize()
-{
-    Events.SubscribeGlobal<PlayerDied>(e => ShowGameOver(e.Score)); // from anywhere in the game
-    Events.Subscribe<Hit>(e => Health -= e.Damage);                  // routed to this object
-}
-
-Events.EmitGlobal(new PlayerDied { Score = 10 });
-Events.Emit(new Hit { Damage = 1 }, EventRoute.Parent | EventRoute.Siblings);
+[TypeOEventHandler("ReactToDeath")]
+public void PlayerDied(PlayerDiedEvent e) => Console.WriteLine(e.Score);
 ```
 
-Local events travel along `EventRoute` flags in the order `Self`, `Parent` (the
-direct `IHasParent.Parent`), `Siblings` (other children of that parent) and
-`Descendants` (depth first). Local and global subscriptions are separate: global
-subscribers never receive local events and vice versa. Handlers subscribed to a
-base event type also receive derived events. Setting `Handled` stops further
-delivery, and `Emit`/`EmitGlobal` return whether the event was handled.
+Graph connections invoke these inputs automatically. Code can also invoke a bound
+input with `target.Events.HandleInput("ReactToDeath", payload)` after initialization.
+Handler exceptions propagate normally; they are not swallowed or wrapped in
+reflection exceptions.
 
-`Emit` and `EmitGlobal` call handlers immediately on the calling thread. `Queue`
-and `QueueGlobal` defer delivery to the start of the next frame on the update
-thread (`Context.Events.DispatchQueued`); events queued while dispatching wait for
-the following frame, and queued local events are dropped if their sender is cleaned
-up first. Subscriptions return an `IDisposable` and are removed automatically when
-the object is cleaned up or destroyed. `Context.Events` can also send and subscribe
-to global events without an owning object; dispose those subscriptions yourself.
+Define a payload by deriving from
+`TypeOEngine.Typedeaf.Core.Engine.Events.TypeOEvent`, then expose a signal property
+with `TypeOEngine.Typedeaf.Core.Attributes.TypeOEventAttribute`. The engine binds
+public attributed `EventSignal<T>` properties before `Initialize`, including
+inherited properties with private setters. A get-only property can instead be
+initialized with `= new();`. Unmarked or non-public properties are not exposed
+or automatically bound. Subscribe and emit from `Initialize` or later, not the
+constructor.
+
+```csharp
+using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
+
+public class PlayerDiedEvent : TypeOEvent { public int Score { get; init; } }
+public class HitEvent : TypeOEvent { public int Damage { get; init; } }
+
+public class Player : TypeOEngine.Typedeaf.Core.Entities.Entity
+{
+    [TypeOEvent(Global = true)]
+    public EventSignal<PlayerDiedEvent> PlayerDied { get; private set; }
+
+    [TypeOEvent]
+    public EventSignal<HitEvent> Hit { get; private set; }
+
+    public int Health { get; private set; } = 10;
+
+    protected override void Initialize()
+    {
+        base.Initialize();
+        Hit.Subscribe(e => Health -= e.Damage);
+    }
+
+    public void TakeHit(int damage) => Hit.Emit(new HitEvent { Damage = damage });
+    public void Die(int score) => PlayerDied.Queue(new PlayerDiedEvent { Score = score });
+}
+```
+
+`signal.Subscribe(handler)` returns an `IDisposable`; dispose it or call
+`signal.Unsubscribe(handler)` to remove that handler. Local signal subscribers
+observe only that signal's emissions. Different objects and property names
+remain independent even if their payload types are identical. Global signals
+notify subscribers to that named global signal anywhere
+in the game. Local and global subscriptions are separate. Base-payload
+subscribers also receive derived payloads. Setting `Handled` stops further
+delivery; `signal.Emit` returns whether the event was handled.
+
+`signal.Emit` calls handlers immediately on the calling thread. `signal.Queue`
+defers delivery to the start of the next frame on the update thread
+(`Context.Events.DispatchQueued`); emissions queued while dispatching wait for
+the following frame, and queued signals are dropped if their owner is cleaned up
+first. Subscriptions are removed automatically on cleanup or destruction.
+`Events.SubscribeTo(other.Signal, handler)` also removes the subscription when
+the subscribing object is cleaned up.
+
+The lower-level type-based `Events.Subscribe`, `SubscribeGlobal`, `Emit`,
+`EmitGlobal`, `Queue`, and `QueueGlobal` APIs remain available. They observe the
+payloads delivered to their local endpoint or global bus, including named signal
+emissions, but sending an unnamed event does not emit any named signal or graph
+port. `Context.Events` also supports ownerless global subscriptions; dispose
+those subscriptions yourself.
 
 Built-in events (all in `TypeOEngine.Typedeaf.Core.Engine.Events`):
 
 | Event | Kind | Sent when |
 |---|---|---|
-| `ChildAddedEvent` | local, to the parent | an object with an `IHasParent.Parent` (entity, drawable, logic, entity data, ...) finished initializing |
-| `ChildRemovedEvent` | local, to the parent | such a child was cleaned up or destroyed (after its own cleanup) |
+| `ChildAddedEvent` | local, emitted by the parent | an object whose `IHasParent.Parent` implements `IHasEntities` finished initializing |
+| `ChildRemovedEvent` | local, emitted by the parent | such a child was cleaned up or destroyed (after its own cleanup) |
 | `SceneChangedEvent` | global | `SceneManager.SetScene` switched scenes, after `OnExit`/`OnEnter` |
 | `GameStartedEvent` | global | everything is initialized, right before the game loop starts |
 | `GameExitingEvent` | global | the loop stopped, before the game, services, hardware and modules are cleaned up |
+
+These are exposed as `Scene.ChildAdded` / `ChildRemoved` and
+`Entity.ChildAdded` / `ChildRemoved` through the `IHasEntities` contract,
+`Scene.SceneChanged` (also on `SceneManager`), and `Game.GameStarted` /
+`GameExiting`. Child notifications use the parent as `Sender`, with the child
+available in the payload's `Child` property. Initial child creation precedes generated graph
+subscriptions and is not replayed.
+
+Custom `IHasEntities` implementations must expose both child signals as public
+`[TypeOEvent]` properties so they are bound before initialization and visible in
+the editor.
 
 ## Scene lifecycle
 

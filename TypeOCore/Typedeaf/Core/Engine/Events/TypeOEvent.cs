@@ -9,11 +9,8 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
         /// <summary>Gets the object that emitted the event, or <see langword="null"/> when emitted directly through the <see cref="EventManager"/>.</summary>
         public TypeOObject Sender { get; internal set; }
 
-        /// <summary>Gets a value indicating whether the event was sent globally instead of locally through the object hierarchy.</summary>
+        /// <summary>Gets a value indicating whether the event was sent globally instead of to direct local subscribers.</summary>
         public bool IsGlobal { get; internal set; }
-
-        /// <summary>Gets the local routes the event was sent with. <see cref="EventRoute.None"/> for global events.</summary>
-        public EventRoute Route { get; internal set; }
 
         /// <summary>
         /// Gets or sets a value indicating whether the event has been handled. Setting it stops the event from being

@@ -15,7 +15,7 @@ namespace TypeDCore.Code.Scene
     /// Derived classes can override the provided methods to customize behavior for specific scene types. The
     /// class also integrates with the engine's entity and drawing systems to manage scene updates and
     /// rendering.</remarks>
-    public partial class SceneCode : ComponentTypeCode
+    public partial class SceneCode : EventComponentCode
     {
         // Constructors
         /// <summary>

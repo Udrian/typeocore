@@ -13,7 +13,7 @@ namespace TypeDCore.Code.Entity
     /// additional functionality for handling entities and their associated behaviors, such as  initialization,
     /// updatability, and drawability. This class is designed to be used as part of the TypeOEngine framework and
     /// supports dynamic creation of entities and drawables based on the <see cref="Component"/>'s children.</remarks>
-    public partial class EntityCode : ComponentTypeCode
+    public partial class EntityCode : EventComponentCode
     {
         // Constructors
         /// <summary>

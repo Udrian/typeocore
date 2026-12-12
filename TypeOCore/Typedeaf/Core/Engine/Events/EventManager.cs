@@ -1,11 +1,12 @@
 using System.Collections.Concurrent;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
+using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 
 namespace TypeOEngine.Typedeaf.Core.Engine.Events
 {
     /// <summary>
     /// Sends events between TypeO objects of a <see cref="Context"/>. Global events reach every global subscriber in the
-    /// game, local events travel through the object hierarchy (see <see cref="EventRoute"/>).
+    /// game, local events reach only the emitting endpoint and its direct subscribers.
     /// </summary>
     /// <remarks>
     /// Objects normally use their <see cref="TypeOObject.Events"/> instead of this class directly. Emitting invokes
@@ -14,14 +15,14 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
     /// </remarks>
     public sealed class EventManager
     {
-        private readonly record struct PendingEvent(TypeOEvent Event, TypeOObject Sender, EventRoute Route, bool Global);
+        private readonly record struct PendingEvent(TypeOEvent Event, TypeOObject Sender, bool Global, EventSignal Signal = null);
 
         private readonly EventHandlerTable _global = new();
+        private readonly ConcurrentDictionary<string, EventHandlerTable> _globalSignals = new(StringComparer.Ordinal);
         private readonly ConcurrentQueue<PendingEvent> _queue = new();
-        private readonly object _hierarchyLock = new();
+        private readonly object _attachmentLock = new();
         private readonly HashSet<TypeOObject> _attached = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<TypeOObject, TypeOObject> _parents = new(ReferenceEqualityComparer.Instance);
-        private readonly Dictionary<TypeOObject, List<TypeOObject>> _children = new(ReferenceEqualityComparer.Instance);
 
         internal EventManager()
         {
@@ -45,7 +46,7 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
         public bool EmitGlobal(TypeOEvent evt) => EmitGlobal(evt, null);
 
         /// <summary>Queues a global event without a sender, to be sent on the next <see cref="DispatchQueued"/>.</summary>
-        public void QueueGlobal(TypeOEvent evt) => Queue(evt, null, EventRoute.None, true);
+        public void QueueGlobal(TypeOEvent evt) => Queue(evt, null, true);
 
         /// <summary>
         /// Sends every event queued before this call. Events queued while dispatching are sent on the next call.
@@ -56,10 +57,15 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
             var count = _queue.Count;
             for (var i = 0; i < count && _queue.TryDequeue(out var pending); i++)
             {
-                if (pending.Global)
+                if (pending.Signal != null)
+                {
+                    if (IsAttached(pending.Sender))
+                        EmitSignal(pending.Signal, pending.Event);
+                }
+                else if (pending.Global)
                     EmitGlobal(pending.Event, pending.Sender);
                 else if (IsAttached(pending.Sender))
-                    EmitLocal(pending.Event, pending.Sender, pending.Route);
+                    EmitLocal(pending.Event, pending.Sender);
             }
         }
 
@@ -69,47 +75,76 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
         internal bool UnsubscribeGlobal(Type eventType, Delegate handler, ObjectEvents owner)
             => _global.Remove(eventType, handler, owner);
 
-        internal void RemoveGlobalSubscriptions(ObjectEvents owner) => _global.RemoveOwner(owner);
-
-        internal bool EmitGlobal(TypeOEvent evt, TypeOObject sender)
+        internal EventSubscription SubscribeGlobalSignal<T>(string name, Action<T> handler, ObjectEvents owner) where T : TypeOEvent
         {
-            Prepare(evt, sender, EventRoute.None, true);
-            _global.Dispatch(evt);
-            return evt.Handled;
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            return _globalSignals.GetOrAdd(name, _ => new EventHandlerTable()).Add(handler, owner);
         }
 
-        internal bool EmitLocal(TypeOEvent evt, TypeOObject sender, EventRoute route)
+        internal bool UnsubscribeGlobalSignal(string name, Type eventType, Delegate handler, ObjectEvents owner)
+            => _globalSignals.TryGetValue(name, out var table) && table.Remove(eventType, handler, owner);
+
+        internal void RemoveGlobalSubscriptions(ObjectEvents owner)
         {
-            Prepare(evt, sender, route, false);
-            foreach (var target in ResolveTargets(sender, route))
+            _global.RemoveOwner(owner);
+            foreach (var table in _globalSignals.Values)
+                table.RemoveOwner(owner);
+        }
+
+        internal bool EmitSignal(EventSignal signal, TypeOEvent evt)
+        {
+            var sender = signal.Owner.Owner;
+            Prepare(evt, sender, signal.Global);
+            if (signal.Global)
             {
-                if (evt.Handled)
-                    break;
-                target.EventsIfCreated?.Local.Dispatch(evt);
+                if (_globalSignals.TryGetValue(signal.Name, out var global))
+                    global.Dispatch(evt);
+                _global.Dispatch(evt);
+            }
+            else
+            {
+                signal.Local.Dispatch(evt);
+                sender.EventsIfCreated?.Local.Dispatch(evt);
             }
             return evt.Handled;
         }
 
-        internal void Queue(TypeOEvent evt, TypeOObject sender, EventRoute route, bool global)
+        internal void QueueSignal(EventSignal signal, TypeOEvent evt)
         {
             ArgumentNullException.ThrowIfNull(evt);
-            _queue.Enqueue(new PendingEvent(evt, sender, route, global));
+            _queue.Enqueue(new PendingEvent(evt, signal.Owner.Owner, signal.Global, signal));
+        }
+
+        internal bool EmitGlobal(TypeOEvent evt, TypeOObject sender)
+        {
+            Prepare(evt, sender, true);
+            _global.Dispatch(evt);
+            return evt.Handled;
+        }
+
+        internal bool EmitLocal(TypeOEvent evt, TypeOObject sender)
+        {
+            Prepare(evt, sender, false);
+            sender.EventsIfCreated?.Local.Dispatch(evt);
+            return evt.Handled;
+        }
+
+        internal void Queue(TypeOEvent evt, TypeOObject sender, bool global)
+        {
+            ArgumentNullException.ThrowIfNull(evt);
+            _queue.Enqueue(new PendingEvent(evt, sender, global));
         }
 
         internal void Attach(TypeOObject obj)
         {
-            lock (_hierarchyLock)
+            obj.Events.BindSignals();
+            lock (_attachmentLock)
             {
                 if (!_attached.Add(obj))
                     return;
                 var parent = (obj as IHasParent)?.Parent;
                 if (parent != null)
-                {
                     _parents[obj] = parent;
-                    if (!_children.TryGetValue(parent, out var siblings))
-                        _children.Add(parent, siblings = new List<TypeOObject>());
-                    siblings.Add(obj);
-                }
             }
             obj.EventManager = this;
         }
@@ -117,28 +152,25 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
         internal void Detach(TypeOObject obj)
         {
             TypeOObject removedFrom = null;
-            lock (_hierarchyLock)
+            lock (_attachmentLock)
             {
                 if (_attached.Contains(obj) && _parents.TryGetValue(obj, out var parent) && _attached.Contains(parent))
                     removedFrom = parent;
             }
-            if (removedFrom?.EventsIfCreated != null)
-                EmitLocal(new ChildRemovedEvent(removedFrom, obj), obj, EventRoute.Parent);
+            if (removedFrom is IHasEntities container)
+                EmitSignal(container.ChildRemoved, new ChildRemovedEvent(removedFrom, obj));
 
-            lock (_hierarchyLock)
+            lock (_attachmentLock)
             {
                 _attached.Remove(obj);
-                if (_parents.Remove(obj, out var parent) && _children.TryGetValue(parent, out var siblings))
-                {
-                    siblings.Remove(obj);
-                    if (siblings.Count == 0)
-                        _children.Remove(parent);
-                }
+                _parents.Remove(obj);
             }
             if (obj.EventsIfCreated is { } events)
             {
                 events.Local.Clear();
-                _global.RemoveOwner(events);
+                events.ClearSignals();
+                events.ClearExternalSubscriptions();
+                RemoveGlobalSubscriptions(events);
             }
             if (ReferenceEquals(obj.EventManager, this))
                 obj.EventManager = null;
@@ -147,64 +179,25 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
         internal void NotifyChildAdded(TypeOObject child)
         {
             TypeOObject parent;
-            lock (_hierarchyLock)
+            lock (_attachmentLock)
             {
-                if (!_attached.Contains(child) || !_parents.TryGetValue(child, out parent))
+                if (!_attached.Contains(child) || !_parents.TryGetValue(child, out parent) || !_attached.Contains(parent))
                     return;
             }
-            if (parent.EventsIfCreated != null)
-                EmitLocal(new ChildAddedEvent(parent, child), child, EventRoute.Parent);
+            if (parent is IHasEntities container)
+                EmitSignal(container.ChildAdded, new ChildAddedEvent(parent, child));
         }
 
         internal bool IsAttached(TypeOObject obj)
         {
-            lock (_hierarchyLock)
+            lock (_attachmentLock)
                 return obj != null && _attached.Contains(obj);
         }
 
-        private List<TypeOObject> ResolveTargets(TypeOObject sender, EventRoute route)
-        {
-            var targets = new List<TypeOObject>();
-            lock (_hierarchyLock)
-            {
-                if (route.HasFlag(EventRoute.Self))
-                    targets.Add(sender);
-
-                var parent = (sender as IHasParent)?.Parent ?? _parents.GetValueOrDefault(sender);
-                if (route.HasFlag(EventRoute.Parent) && parent != null)
-                    targets.Add(parent);
-
-                if (route.HasFlag(EventRoute.Siblings) && parent != null && _children.TryGetValue(parent, out var siblings))
-                {
-                    foreach (var sibling in siblings)
-                        if (!ReferenceEquals(sibling, sender))
-                            targets.Add(sibling);
-                }
-
-                if (route.HasFlag(EventRoute.Descendants))
-                    AddDescendants(sender, targets, new HashSet<TypeOObject>(ReferenceEqualityComparer.Instance) { sender });
-            }
-            return targets;
-        }
-
-        private void AddDescendants(TypeOObject obj, List<TypeOObject> targets, HashSet<TypeOObject> visited)
-        {
-            if (!_children.TryGetValue(obj, out var children))
-                return;
-            foreach (var child in children)
-            {
-                if (!visited.Add(child))
-                    continue;
-                targets.Add(child);
-                AddDescendants(child, targets, visited);
-            }
-        }
-
-        private static void Prepare(TypeOEvent evt, TypeOObject sender, EventRoute route, bool global)
+        private static void Prepare(TypeOEvent evt, TypeOObject sender, bool global)
         {
             ArgumentNullException.ThrowIfNull(evt);
             evt.Sender = sender;
-            evt.Route = route;
             evt.IsGlobal = global;
             evt.Handled = false;
         }

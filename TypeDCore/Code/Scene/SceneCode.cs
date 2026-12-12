@@ -9,7 +9,7 @@ namespace TypeDCore.Code.Scene
     /// <remarks>This class is responsible for generating code related to scene components, including
     /// initialization and lifecycle methods such as entering and exiting scenes. It extends the
     /// <see cref="ComponentTypeCode"/> base class and provides specialized behavior for scene-related <see cref="Component"/>s.</remarks>
-    public partial class SceneCode : ComponentTypeCode
+    public partial class SceneCode : EventComponentCode
     {
         // Properties
         /// <summary>
