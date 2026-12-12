@@ -10,12 +10,15 @@ public class EventSystemTests : IDisposable
     public class EventGame : Game
     {
         public EventScene Scene { get; private set; }
+        public List<TypeOEvent> Lifecycle { get; } = new();
 
         public EventGame() => RunSynchronously = false;
 
         protected override void Initialize()
         {
             base.Initialize();
+            Events.SubscribeGlobal<GameStartedEvent>(Lifecycle.Add);
+            Events.SubscribeGlobal<GameExitingEvent>(Lifecycle.Add);
             Scene = Scenes.SetScene<EventScene>();
         }
 
@@ -33,6 +36,8 @@ public class EventSystemTests : IDisposable
         public override void OnExit(Scene to) { }
         public override void OnEnter(Scene from) { }
     }
+
+    public class OtherScene : EventScene { }
 
     public class Node : Entity
     {
@@ -185,5 +190,44 @@ public class EventSystemTests : IDisposable
 
         Assert.Empty(_log);
         Assert.Throws<InvalidOperationException>(() => listener.Events.EmitGlobal(new Ping()));
+    }
+
+    [Fact]
+    public void ParentIsNotifiedWhenChildrenAreAddedAndRemoved()
+    {
+        var parent = Create();
+        var events = new List<TypeOEvent>();
+        parent.Events.Subscribe<ChildAddedEvent>(events.Add);
+        parent.Events.Subscribe<ChildRemovedEvent>(events.Add);
+
+        var child = Create(parent);
+        child.Remove();
+        parent.Entities.Update(0);
+
+        Assert.Collection(events,
+            e => Assert.Same(child, Assert.IsType<ChildAddedEvent>(e).Child),
+            e =>
+            {
+                var removed = Assert.IsType<ChildRemovedEvent>(e);
+                Assert.Same(child, removed.Child);
+                Assert.Same(parent, removed.Parent);
+                Assert.False(child.Initialized);
+            });
+    }
+
+    [Fact]
+    public void SceneAndGameLifecycleEventsAreSentGlobally()
+    {
+        SceneChangedEvent changed = null;
+        using var subscription = _typeO.Context.Events.SubscribeGlobal<SceneChangedEvent>(e => changed = e);
+
+        var other = _game.Scenes.SetScene<OtherScene>();
+
+        Assert.Same(_game.Scene, changed.From);
+        Assert.Same(other, changed.To);
+        Assert.IsType<GameStartedEvent>(Assert.Single(_game.Lifecycle));
+
+        _typeO.Context.Cleanup();
+        Assert.IsType<GameExitingEvent>(_game.Lifecycle[1]);
     }
 }

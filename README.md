@@ -110,6 +110,16 @@ up first. Subscriptions return an `IDisposable` and are removed automatically wh
 the object is cleaned up or destroyed. `Context.Events` can also send and subscribe
 to global events without an owning object; dispose those subscriptions yourself.
 
+Built-in events (all in `TypeOEngine.Typedeaf.Core.Engine.Events`):
+
+| Event | Kind | Sent when |
+|---|---|---|
+| `ChildAddedEvent` | local, to the parent | an object with an `IHasParent.Parent` (entity, drawable, logic, entity data, ...) finished initializing |
+| `ChildRemovedEvent` | local, to the parent | such a child was cleaned up or destroyed (after its own cleanup) |
+| `SceneChangedEvent` | global | `SceneManager.SetScene` switched scenes, after `OnExit`/`OnEnter` |
+| `GameStartedEvent` | global | everything is initialized, right before the game loop starts |
+| `GameExitingEvent` | global | the loop stopped, before the game, services, hardware and modules are cleaned up |
+
 ## Scene lifecycle
 
 `SceneManager.GetScene<S>()` (or `GetScene(Type)`) only looks up existing scenes,

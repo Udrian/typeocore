@@ -116,6 +116,15 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
 
         internal void Detach(TypeOObject obj)
         {
+            TypeOObject removedFrom = null;
+            lock (_hierarchyLock)
+            {
+                if (_attached.Contains(obj) && _parents.TryGetValue(obj, out var parent) && _attached.Contains(parent))
+                    removedFrom = parent;
+            }
+            if (removedFrom?.EventsIfCreated != null)
+                EmitLocal(new ChildRemovedEvent(removedFrom, obj), obj, EventRoute.Parent);
+
             lock (_hierarchyLock)
             {
                 _attached.Remove(obj);
@@ -133,6 +142,18 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
             }
             if (ReferenceEquals(obj.EventManager, this))
                 obj.EventManager = null;
+        }
+
+        internal void NotifyChildAdded(TypeOObject child)
+        {
+            TypeOObject parent;
+            lock (_hierarchyLock)
+            {
+                if (!_attached.Contains(child) || !_parents.TryGetValue(child, out parent))
+                    return;
+            }
+            if (parent.EventsIfCreated != null)
+                EmitLocal(new ChildAddedEvent(parent, child), child, EventRoute.Parent);
         }
 
         internal bool IsAttached(TypeOObject obj)

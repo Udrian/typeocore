@@ -217,6 +217,7 @@ namespace TypeOEngine.Typedeaf.Core
                 Logger.Log($"Game of type '{Game.GetType().FullName}' loaded");
 
                 Logger.Log($"Everything loaded successfully, spinning up game loop");
+                Game.Events.EmitGlobal(new GameStartedEvent());
                 if (ExitApplication)
                 {
                     Cleanup();
@@ -470,6 +471,9 @@ namespace TypeOEngine.Typedeaf.Core
                 DrawWorkers = null;
                 Logger.Log("Exiting game, initiating cleanup");
 
+                if (Game.Initialized)
+                    Game.Events.EmitGlobal(new GameExitingEvent());
+
                 //Cleanup
                 Game.DoCleanup();
 
@@ -527,6 +531,7 @@ namespace TypeOEngine.Typedeaf.Core
 
                 Logger.Log(LogLevel.Debug, $"´Calling Initialize on '{obj.GetType().FullName}'" + (from != null ? $" from '{from.GetType().FullName}'" : ""));
                 obj.DoInitialize();
+                Events.NotifyChildAdded(obj);
             }
 
             /// <summary>Unregisters an object and cleans up its entity data. Logic-owned data must be destroyed explicitly.</summary>

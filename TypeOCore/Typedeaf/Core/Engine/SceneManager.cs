@@ -1,5 +1,6 @@
 using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 
@@ -162,6 +163,7 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             CurrentScene = toScene;
             fromScene?.OnExit(toScene);
             toScene?.OnEnter(fromScene);
+            Events.EmitGlobal(new SceneChangedEvent(fromScene, toScene));
 
             return Scenes[type];
         }
@@ -177,6 +179,7 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             CurrentScene = toScene;
             fromScene?.OnExit(toScene);
             toScene?.OnEnter(fromScene);
+            Events.EmitGlobal(new SceneChangedEvent(fromScene, toScene));
 
             return Scenes[typeof(S)] as S;
         }
