@@ -1,6 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             x:Class="TypeDCore.View.Panels.EventsPanel"
+             x:Class="TypeDCore.View.Panels.GraphPanel"
              GotFocus="Panel_GotFocus">
     <Grid RowDefinitions="Auto,*,Auto" Margin="8" RowSpacing="6">
         <Button x:Name="AddGroupButton" Content="+ Group" HorizontalAlignment="Left" Click="AddGroup_Click"/>

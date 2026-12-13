@@ -351,7 +351,7 @@ public class EventGraphTests
             var resourceProperty = typeof(TypeD.ViewModel.ViewModelBase).GetProperty("ResourceModel");
             var previousResources = resourceProperty.GetValue(null);
             resourceProperty.SetValue(null, resources);
-            using var panel = new EventsPanel(project, resources);
+            using var panel = new GraphPanel(project, resources);
             Application.Current.Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
             var window = new Window { Width = 1300, Height = 800, Content = panel };
             window.Show();
@@ -1269,7 +1269,7 @@ public class EventGraphTests
                 if (service == typeof(ILogModel)) return Proxy<ILogModel>((_, _) => null);
                 throw new InvalidOperationException(service.Name);
             });
-            using var panel = new EventsPanel(project, resources);
+            using var panel = new GraphPanel(project, resources);
             var window = new Window { Width = 1300, Height = 800, Content = panel };
             window.Show();
             window.UpdateLayout();

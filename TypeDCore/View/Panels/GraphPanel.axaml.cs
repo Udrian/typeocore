@@ -22,7 +22,7 @@ using Path = Avalonia.Controls.Shapes.Path;
 namespace TypeDCore.View.Panels;
 
 /// <summary>Edits a component's event connections as a graph.</summary>
-public partial class EventsPanel : UserControl, IDisposable
+public partial class GraphPanel : UserControl, IDisposable
 {
     private sealed record Node(string Key, string Label, Component Component);
     private sealed class ContextMenuModel(Project project) : ViewModelBase
@@ -69,8 +69,8 @@ public partial class EventsPanel : UserControl, IDisposable
     private const string AllEventsIcon = "M3,5 H5 V7 H3 Z M8,5 H21 V7 H8 Z M3,11 H5 V13 H3 Z M8,11 H21 V13 H8 Z M3,17 H5 V19 H3 Z M8,17 H21 V19 H8 Z";
     private const string ConnectedEventsIcon = "M3,4 H21 L14,12 V19 L10,21 V12 Z";
 
-    /// <summary>Creates an events panel for a project.</summary>
-    public EventsPanel(Project project, IResourceModel resources)
+    /// <summary>Creates a graph panel for a project.</summary>
+    public GraphPanel(Project project, IResourceModel resources)
     {
         InitializeComponent();
         _project = project;

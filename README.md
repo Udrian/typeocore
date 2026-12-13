@@ -80,7 +80,7 @@ private, inherited, and unmarked properties.
 
 ### Editor event graph
 
-Open **View > Panels > Events**, then open or focus an Entity, Scene,
+Open **View > Panels > Graph**, then open or focus an Entity, Scene,
 Drawable, or EntityData component. The graph shows the component and all of its
 descendants (a Scene therefore shows its entire component tree).
 

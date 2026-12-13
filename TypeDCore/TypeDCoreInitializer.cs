@@ -66,7 +66,7 @@ namespace TypeDCore
         IGameLogModel GameLogModel { get; set; }
         EditorToolModel EditorToolModel { get; set; }
         DataPanel DataPanel { get; set; }
-        EventsPanel EventsPanel { get; set; }
+        GraphPanel GraphPanel { get; set; }
         EntityDataTemplateModel EntityDataTemplates { get; set; }
 
         // Commands
@@ -189,8 +189,8 @@ namespace TypeDCore
             PanelModel.AttachPanel("typed_content", "Content", new ContentPanel(project), Alignment.Bottom);
             DataPanel = new DataPanel(project, Resources, EntityDataTemplates);
             PanelModel.AttachPanel("typed_data", "Data", DataPanel, Alignment.Bottom);
-            EventsPanel = new EventsPanel(project, Resources);
-            PanelModel.AttachPanel("typed_events", "Events", EventsPanel, Alignment.Bottom);
+            GraphPanel = new GraphPanel(project, Resources);
+            PanelModel.AttachPanel("typed_graph", "Graph", GraphPanel, Alignment.Bottom);
 
             // Data
             ComponentProvider.AddBaseTypeComponent(CoreComponent.EntityComponent());
@@ -262,8 +262,8 @@ namespace TypeDCore
             PanelModel.DetachPanel("typed_content");
             PanelModel.DetachPanel("typed_data");
             DataPanel.Dispose();
-            PanelModel.DetachPanel("typed_events");
-            EventsPanel.Dispose();
+            PanelModel.DetachPanel("typed_graph");
+            GraphPanel.Dispose();
             EntityDataTemplates.Dispose();
             PanelModel.RemoveViewer<ConsoleViewer>();
 
