@@ -94,7 +94,9 @@ descendants (a Scene therefore shows its entire component tree).
   and a filter icon for connected events only. Its tooltip describes the current
   mode and what clicking will do. This per-node setting is saved with the
   layout and supports undo/redo; hiding ports never removes connections.
-- Drag an event output to another node's **Handle** input to create a connection.
+- Drag an event output to a node's **New Handle** input to create a generated
+  handler. Each connection gets its own handler row; right-click that row to
+  disconnect it. The same output can create multiple handlers on a node.
 - Attributed input handlers appear on the left of component nodes, alongside
   outputs on the right. Drag an output to a named input to invoke that target's
   method. Parameterless inputs accept any payload; typed inputs accept their
@@ -102,9 +104,8 @@ descendants (a Scene therefore shows its entire component tree).
   Right-click an input to disconnect its incoming connections. Connected-only
   mode filters both inputs and outputs.
 - `IDrawable` exposes **Hide** and **Show**, which change `Hidden`. `IUpdatable`
-  exposes **Pause** and **Unpause**, which change `Pause`. Scene implements both:
-  its drawable visibility maps to its existing `Hide` property. These inputs do
-  not prevent queued events from resuming a paused target.
+  exposes **Pause** and **Unpause**, which change `Pause`. These inputs do not
+  prevent queued events from resuming a paused target.
 - The **Global** node is always included, even without saved layout or
   connections, and cannot be deleted. It lists exposed global signals and can
   be moved and resized like other nodes.
@@ -118,6 +119,16 @@ descendants (a Scene therefore shows its entire component tree).
   follow the node's right edge when its width changes. Right-click a port to disconnect
   its events. Edits and positions support
   undo/redo.
+- Use **+ Group** to add a group box. Its **...** button edits the name and
+  background color or deletes the group without deleting its nodes. Drag a node
+  completely inside a group to attach it; drag it partly or completely out to
+  detach it. When groups overlap, the most recently created group that fully
+  contains the node receives it. Moving a group moves its attached nodes;
+  resizing it leaves them in place and cannot shrink past their bounds. Group
+  layout and membership are saved and support undo/redo. Use the arrow in the
+  group header to collapse or expand it. Collapsed groups hide their nodes and
+  internal connections; connections to other nodes remain visible on the group.
+  Moving a collapsed group also moves its hidden nodes.
 - Use the mouse wheel to zoom around the pointer and hold the middle mouse button
   to pan, just like the viewer. The graph has no canvas edges: navigation and node
   placement extend in every direction, including negative coordinates.
@@ -138,8 +149,7 @@ are generated in the opened component's initialization, after its children exist
 Endpoints are resolved once through the normal object managers and captured as
 direct references; event delivery does not search the component tree.
 Named input connections call the target's existing method without generating
-partial handler stubs. The existing **Handle** port remains compatible with
-generated-handler connections. For those connections, empty partial handler implementations are added once to its user `.cs` file when
+partial handler stubs. For generated-handler connections, empty partial handler implementations are added once to its user `.cs` file when
 code is saved; put your response there. A handler targeting a descendant receives
 that instance as `target`, followed by the event as `e`. Disconnecting a handler
 keeps its implementation and declaration, without subscribing it, so user code is

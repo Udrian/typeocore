@@ -2,8 +2,9 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="TypeDCore.View.Panels.EventsPanel"
              GotFocus="Panel_GotFocus">
-    <Grid RowDefinitions="*,Auto" Margin="8" RowSpacing="6">
-        <Border x:Name="GraphViewport" Background="#18232E" ClipToBounds="True"
+    <Grid RowDefinitions="Auto,*,Auto" Margin="8" RowSpacing="6">
+        <Button x:Name="AddGroupButton" Content="+ Group" HorizontalAlignment="Left" Click="AddGroup_Click"/>
+        <Border x:Name="GraphViewport" Grid.Row="1" Background="#18232E" ClipToBounds="True"
                 SizeChanged="Viewport_SizeChanged"
                 PointerPressed="Viewport_Pressed" PointerMoved="Canvas_Moved" PointerReleased="Canvas_Released"
                 PointerWheelChanged="Viewport_WheelChanged" PointerCaptureLost="Viewport_CaptureLost">
@@ -13,6 +14,6 @@
                 <Canvas x:Name="GraphCanvas" Background="Transparent" RenderTransformOrigin="0,0"/>
             </Grid>
         </Border>
-        <TextBlock x:Name="ValidationMessage" Grid.Row="1" Foreground="Orange" TextWrapping="Wrap"/>
+        <TextBlock x:Name="ValidationMessage" Grid.Row="2" Foreground="Orange" TextWrapping="Wrap"/>
     </Grid>
 </UserControl>
