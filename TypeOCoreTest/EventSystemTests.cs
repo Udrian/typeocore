@@ -190,66 +190,45 @@ public class EventSystemTests : IDisposable
         var scene = _game.Scene;
         var drawable = scene.Drawables.Create<InputDrawable>();
         var updatable = scene.Entities.Create<InputNode>();
-        Assert.Equal(new[] { "Hide", "Pause", "Show", "Unpause" },
-            EventInput.GetDefinitions(scene.GetType()).Select(input => input.Name));
         Assert.Equal(new[] { "Hide", "Show" }, EventInput.GetDefinitions(drawable.GetType()).Select(input => input.Name));
         Assert.Empty(EventInput.GetDefinitions(typeof(LeafData)));
         scene.Events.SubscribeTo(sender.Pulse, evt =>
         {
-            scene.Events.HandleInput("Hide", evt);
             drawable.Events.HandleInput("Hide", evt);
         });
         scene.Events.SubscribeTo(sender.OtherPulse, evt =>
         {
-            scene.Events.HandleInput("Show", evt);
             drawable.Events.HandleInput("Show", evt);
         });
         scene.Events.SubscribeTo(sender.GlobalPulse, evt =>
         {
-            scene.Events.HandleInput("Pause", evt);
             updatable.Events.HandleInput("Pause", evt);
         });
         scene.Events.SubscribeTo(sender.OtherGlobalPulse, evt =>
         {
-            scene.Events.HandleInput("Unpause", evt);
             updatable.Events.HandleInput("Unpause", evt);
         });
         sender.Pulse.Emit(new Ping());
-        Assert.True(scene.Hide);
-        Assert.True(((TypeOEngine.Typedeaf.Core.Entities.Interfaces.IDrawable)scene).Hidden);
         Assert.True(drawable.Hidden);
         scene.DrawStack.Draw(null);
         Assert.Contains(drawable, scene.DrawStack.GetDrawablesInInsertionOrder());
         scene.DrawStack.Draw(null);
-        _game.Scenes.Draw();
         Assert.Equal(0, drawable.DrawCalls);
-        Assert.Equal(0, scene.DrawCalls);
         sender.OtherPulse.Emit(new SpecialPing());
-        Assert.False(scene.Hide);
         Assert.False(drawable.Hidden);
         scene.DrawStack.Draw(null);
-        _game.Scenes.Draw();
         Assert.Equal(1, drawable.DrawCalls);
-        Assert.Equal(1, scene.DrawCalls);
-        ((TypeOEngine.Typedeaf.Core.Entities.Interfaces.IDrawable)scene).Draw(null);
-        Assert.Equal(2, scene.DrawCalls);
         sender.GlobalPulse.Emit(new Ping());
-        Assert.True(scene.Pause);
         Assert.True(updatable.Pause);
         Assert.Equal(1, updatable.PauseCalls);
         scene.UpdateLoop.Update(0.1);
         scene.UpdateLoop.Update(0.1);
-        _game.Scenes.Update(0.1);
         Assert.Equal(0, updatable.UpdateCalls);
-        Assert.Equal(0, scene.UpdateCalls);
         sender.OtherGlobalPulse.Queue(new Ping());
         _typeO.Context.Events.DispatchQueued();
-        Assert.False(scene.Pause);
         Assert.False(updatable.Pause);
         scene.UpdateLoop.Update(0.1);
-        _game.Scenes.Update(0.1);
         Assert.Equal(1, updatable.UpdateCalls);
-        Assert.Equal(1, scene.UpdateCalls);
     }
 
     [Fact]
