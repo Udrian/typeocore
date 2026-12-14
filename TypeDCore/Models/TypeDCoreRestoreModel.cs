@@ -66,7 +66,8 @@ namespace TypeDCore.Models
                         updateTree = true;
                     }
                 }
-                else if (ComponentModel.IsOfType(component, typeof(Scene)))
+                else if (ComponentModel.IsOfType(component, typeof(Scene)) ||
+                         ComponentModel.IsOfType(component, typeof(EntityData)))
                 {
                     if (!File.Exists(csFile) || !File.Exists(csTypeDFile))
                     {

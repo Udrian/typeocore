@@ -30,6 +30,8 @@ namespace TypeDCore.Models.Interfaces
         public Component CreateLogic(Project project, string className, string @namespace, Component parentComponent, string icon = null);
         /// <summary>Creates a logic component with its custom properties.</summary>
         public Component CreateLogic(Project project, string className, string @namespace, Component parentComponent, string icon, List<CustomProperty> customProperties);
+        /// <summary>Creates an entity data component type with its custom properties.</summary>
+        public Component CreateEntityData(Project project, string className, string @namespace, Component parentComponent, string icon, List<CustomProperty> customProperties);
         /// <summary>
         /// Sets the game's StartingScene property to the scene, adding the scene to the game when it is not already a child.
         /// </summary>

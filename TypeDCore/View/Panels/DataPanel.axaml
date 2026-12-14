@@ -1,0 +1,39 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:TypeDCore.ViewModel.Panels"
+             x:Class="TypeDCore.View.Panels.DataPanel"
+             GotFocus="Panel_GotFocus"
+             x:DataType="vm:DataPanelViewModel">
+    <Grid RowDefinitions="Auto,Auto,*" Margin="8" RowSpacing="8">
+        <WrapPanel Orientation="Horizontal">
+            <TextBlock Text="Mode:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <ComboBox x:Name="ModePicker" Width="150" SelectedIndex="0" SelectionChanged="Mode_SelectionChanged" Margin="0,0,12,0">
+                <ComboBoxItem Content="Edit instances"/>
+                <ComboBoxItem Content="Data templates"/>
+            </ComboBox>
+            <TextBlock Text="Data type:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <ComboBox x:Name="DataTypePicker" Width="240" ItemsSource="{Binding DataTypes}"
+                      SelectedItem="{Binding SelectedType, Mode=TwoWay}" Margin="0,0,12,0"/>
+            <TextBlock Text="Namespace:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <ComboBox x:Name="NamespacePicker" Width="200" ItemsSource="{Binding Namespaces}"
+                      SelectedItem="{Binding SelectedNamespace, Mode=TwoWay}" Margin="0,0,6,0"/>
+            <Button x:Name="ClearNamespaceButton" Content="All namespaces" Click="ClearNamespace_Click"/>
+            <Button x:Name="AddTemplateButton" Content="Add template" Click="AddTemplate_Click" IsVisible="False" Margin="12,0,0,0"/>
+        </WrapPanel>
+        <TextBox Grid.Row="1" Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                 PlaceholderText="Search entities, data and values..."/>
+        <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+            <Grid x:Name="Table" HorizontalAlignment="Left">
+                <Grid.Styles>
+                    <Style Selector="TextBox.PropertyInput">
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="BorderThickness" Value="0"/>
+                        <Setter Property="Padding" Value="8,4"/>
+                        <Setter Property="MinHeight" Value="0"/>
+                        <Setter Property="FontSize" Value="12"/>
+                    </Style>
+                </Grid.Styles>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

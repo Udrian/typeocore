@@ -1,5 +1,6 @@
 ﻿using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 
 namespace TypeOEngine.Typedeaf.Core
 {
@@ -14,6 +15,11 @@ namespace TypeOEngine.Typedeaf.Core
         /// <summary>Provides a collection of child entities.</summary>
         public interface IHasEntities<D> where D : Drawable
         {
+            /// <summary>Gets the signal emitted when a child is initialized.</summary>
+            public EventSignal<ChildAddedEvent> ChildAdded { get; }
+            /// <summary>Gets the signal emitted when a child is cleaned up or destroyed.</summary>
+            public EventSignal<ChildRemovedEvent> ChildRemoved { get; }
+
             /// <summary>Gets the child entity collection.</summary>
             public EntityList Entities { get; internal set; }
             /// <summary>

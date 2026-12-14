@@ -1132,6 +1132,47 @@ public class ComponentBaseTypeTests
     }
 
     [Fact]
+    public void EntityDataChildren_AreAllowedOnEntitiesAndGenerateInstanceOverrides()
+    {
+        var entity = CoreComponent.EntityComponent();
+        var scene = CoreComponent.SceneComponent();
+        var entityFilter = new FilterHelper();
+        var sceneFilter = new FilterHelper();
+        entity.Template.ChildrenFilter(entityFilter);
+        scene.Template.ChildrenFilter(sceneFilter);
+        var dataRoot = CoreComponent.EntityDataComponent();
+        Assert.Contains(dataRoot.FullName + ";", entityFilter.Filters);
+        Assert.DoesNotContain(dataRoot.FullName + ";", sceneFilter.Filters);
+
+        var actor = Child("Actor", entity, false);
+        actor.Properties.Add(new Property { Name = "ID", Value = "actor", ReadOnly = true });
+        var data = Child("Stats", dataRoot, true);
+        data.Properties.Add(new Property { Name = "ID", Value = "stats", ReadOnly = true });
+        data.Properties.Add(new Property { Name = "Health", Type = typeof(int), Value = 50 });
+        data.OveriddenProperties.Add(new Property { Name = "Health", Type = typeof(int), Value = 10 });
+        var metadata = new ExtractPropertiesHook(data);
+        typeof(CoreComponent).Assembly.GetType("TypeDCore.Models.EntityDataTemplateModel", true)
+            .GetMethod("AddEditorProperty", BindingFlags.Static | BindingFlags.NonPublic)
+            .Invoke(null, new object[] { metadata });
+        data.Properties.AddRange(metadata.Properties);
+        metadata.Properties.Single().Value = "template-id";
+        actor.Children.Add(data);
+        actor.DefinitionChildren.Add(data);
+        scene.Children.Add(actor);
+        var generated = GenerateSceneCode(scene);
+        Assert.Contains("GetDataByID<Game.Stats>(\"stats\")", generated);
+        Assert.Contains(".Health = 50;", generated);
+        Assert.DoesNotContain("$TypeD.EntityDataTemplate", generated);
+        Assert.True(data.IsPropertyReadOnly(data.Properties.Single(property => property.Name == "Health")));
+        Assert.DoesNotContain("CreateData<Game.Stats>", generated);
+
+        data.Removed = true;
+        generated = GenerateSceneCode(scene);
+        Assert.Contains(".DestroyData(", generated);
+        Assert.DoesNotContain(".Health = 50;", generated);
+    }
+
+    [Fact]
     public void GameTemplate_AllowsAtMostOneChildPerSceneType()
     {
         var game = CoreComponent.GameComponent();
@@ -1296,6 +1337,7 @@ public class ComponentBaseTypeTests
 
         var output = GenerateGameCode(game, scene);
 
+        Assert.Contains("[TypeOEngine.Typedeaf.Core.Attributes.TypeOInject]", output);
         Assert.Contains("public TypeOEngine.Typedeaf.Desktop.Engine.Services.WindowService WindowService { get; set; }", output);
         Assert.Contains("MainWindow = WindowService.CreateWindow(\"Main \\\"Window\\\"\", new TypeOEngine.Typedeaf.Core.Common.Vec2i(10, 20), new TypeOEngine.Typedeaf.Core.Common.Vec2i(800, 600));", output);
         Assert.DoesNotContain("Windows", output);

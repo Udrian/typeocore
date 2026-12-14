@@ -1,6 +1,8 @@
 ﻿using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Collections.Concurrent;
+using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Engine.Hardwares;
 using TypeOEngine.Typedeaf.Core.Engine.Hardwares.Interfaces;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics;
@@ -39,9 +41,12 @@ namespace TypeOEngine.Typedeaf.Core
             /// <summary>Gets the mappings from content base types to concrete content types.</summary>
             public Dictionary<Type, Type> ContentBinding { get; internal set; }
             private Dictionary<string, TypeOObject> IDToTypeOObjectMap { get; set; }
-            private readonly ConcurrentDictionary<Type, InjectionProperties> _injectionProperties = new();
+            private readonly ConcurrentDictionary<Type, (PropertyInfo Property, TypeOInjectAttribute Attribute)[]> InjectionProperties = new();
+            private readonly ConcurrentDictionary<Type, PropertyInfo[]> DataProperties = new();
             /// <summary>Gets the logger used by this context.</summary>
             public Logger Logger { get; internal set; }
+            /// <summary>Gets the event manager that sends global and local events between this context's objects.</summary>
+            public EventManager Events { get; } = new EventManager();
             internal DrawThreadPool DrawWorkers { get; private set; }
 
             private readonly AutoResetEvent _updateRequested = new(false);
@@ -57,13 +62,6 @@ namespace TypeOEngine.Typedeaf.Core
             private ExceptionDispatchInfo _updateException;
             private Action _mainThreadUpdateAction;
             private ExceptionDispatchInfo _mainThreadUpdateException;
-
-            private sealed class InjectionProperties
-            {
-                public PropertyInfo[] Hardwares { get; init; }
-                public (PropertyInfo Property, string Id)[] Services { get; init; }
-                public PropertyInfo Logger { get; init; }
-            }
 
             internal Context(Game game, TypeO typeO, string name) : base()
             {
@@ -100,9 +98,9 @@ namespace TypeOEngine.Typedeaf.Core
             {
                 entity.Parent = drawStack ?? parentList.Parent;
                 entity.ParentEntityList = parentList;
-                entity.DrawStack = drawStack ?? parentList.Scene?.DrawStack ?? parentList.Entity?.DrawStack;
-                entity.UpdateLoop = parentList.Scene?.UpdateLoop ?? parentList.Entity?.UpdateLoop;
-                entity.ContentLoader = parentList.Scene?.ContentLoader ?? parentList.Entity?.ContentLoader;
+                entity.DrawStack = drawStack ?? parentList.Entity?.DrawStack ?? parentList.Scene?.DrawStack;
+                entity.UpdateLoop = parentList.Entity?.UpdateLoop ?? parentList.Scene?.UpdateLoop;
+                entity.ContentLoader = parentList.Entity?.ContentLoader ?? parentList.Scene?.ContentLoader;
                 entity.ID = id;
 
                 InitializeObject(entity, parentList);
@@ -157,8 +155,6 @@ namespace TypeOEngine.Typedeaf.Core
                     TypeO.SetLogger();
                 }
 
-                //We need to set Context here before so that the logger works in InitializeObject
-                (Logger as IHasContext)?.SetContext(this);
                 InitializeObject(Logger);
                 Logger.Log($"Game started at: {StartTime}");
                 Logger.Log($"Logger of type '{Logger.GetType().FullName}' loaded");
@@ -221,6 +217,7 @@ namespace TypeOEngine.Typedeaf.Core
                 Logger.Log($"Game of type '{Game.GetType().FullName}' loaded");
 
                 Logger.Log($"Everything loaded successfully, spinning up game loop");
+                Game.GameStarted.Emit(new GameStartedEvent());
                 if (ExitApplication)
                 {
                     Cleanup();
@@ -419,6 +416,8 @@ namespace TypeOEngine.Typedeaf.Core
 
             private bool UpdateFrame(double dt)
             {
+                Events.DispatchQueued();
+
                 foreach (var module in Modules)
                     UpdateComponent(module as IUpdatable, dt);
 
@@ -472,6 +471,9 @@ namespace TypeOEngine.Typedeaf.Core
                 DrawWorkers = null;
                 Logger.Log("Exiting game, initiating cleanup");
 
+                if (Game.Initialized)
+                    Game.GameExiting.Emit(new GameExitingEvent());
+
                 //Cleanup
                 Game.DoCleanup();
 
@@ -500,171 +502,248 @@ namespace TypeOEngine.Typedeaf.Core
             /// <summary>Injects context dependencies, registers, and initializes a TypeO object.</summary>
             public void InitializeObject(TypeOObject obj, TypeOObject from = null)
             {
-                Logger.Log(LogLevel.Debug, $"Initializing obj '{obj.GetType().FullName}'" + (from != null ? $" from '{from.GetType().FullName}'" : ""));
+                if (obj.Initialized)
+                    throw new InvalidOperationException($"Object '{obj.GetType().FullName}' is already initialized.");
 
-                (obj as IHasContext)?.SetContext(this);
-                SetHardwares(obj);
-                SetServices(obj);
-                SetLogger(obj);
+                InjectDependencies(obj, from, dataPhase: false);
+
+                Logger.Log(LogLevel.Debug, $"Initializing obj '{obj.GetType().FullName}'" + (from != null ? $" from '{from.GetType().FullName}'" : ""));
 
                 if (string.IsNullOrEmpty(obj.ID))
                 {
                     obj.ID = Guid.NewGuid().ToString();
                 }
                 IDToTypeOObjectMap.Add((obj is IHasParent parent ? parent.FullParentPath : string.Empty) + obj.ID, obj);
+                Events.Attach(obj);
 
-                if (obj is IHasGame)
+                InjectDependencies(obj, from, dataPhase: true);
+
+                if (obj is IHasEntities hasEntities)
                 {
-                    Logger.Log(LogLevel.Ludacris, $"Injecting Game of type '{Game.GetType().FullName}' into {obj.GetType().FullName}");
-                    (obj as IHasGame).Game = Game;
-                }
-
-                if ((obj is IHasData))
-                {
-                    var hasData = (obj as IHasData);
-
-                    if (obj is Logic && from is IHasData)
+                    hasEntities.Entities = new EntityList
                     {
-                        (obj as IHasData).EntityData = (from as IHasData).EntityData;
-                        Logger.Log(LogLevel.Ludacris, $"Injecting EntityData of type '{(obj as IHasData).EntityData.GetType().FullName}' from '{from.GetType().FullName}' into {obj.GetType().FullName}");
-                    }
-                    else
-                    {
-                        hasData.CreateData();
-                        if (hasData.EntityData != null)
-                        {
-                            Logger.Log(LogLevel.Ludacris, $"Creating EntityData of type '{(obj as IHasData).EntityData.GetType().FullName}' into {obj.GetType().FullName}");
-                            hasData.EntityData.Initialize();
-                        }
-                        else
-                        {
-                            Logger.Log(LogLevel.Ludacris, $"EntityData creation skipped on {obj.GetType().FullName}");
-                        }
-                    }
-
-                    if ((obj as IHasData).EntityData == null)
-                    {
-                        Logger.Log(LogLevel.Warning, $"EntityData is null in {obj.GetType().FullName}");
-                    }
-                }
-
-                if (obj is IHasScene)
-                {
-                    if (from is Scene)
-                    {
-                        (obj as IHasScene).Scene = from as Scene;
-                    }
-                    else
-                    {
-                        (obj as IHasScene).Scene = (from as IHasScene)?.Scene;
-                    }
-                    Logger.Log(LogLevel.Ludacris, $"Injecting Scene of type '{(obj as IHasScene).Scene?.GetType().FullName}' from '{from.GetType().FullName}' into {obj.GetType().FullName}");
-                    if ((obj as IHasScene).Scene == null)
-                    {
-                        Logger.Log(LogLevel.Warning, $"Scene is null in {obj.GetType().FullName}");
-                    }
-                }
-
-                if (obj is IHasEntity)
-                {
-                    (obj as IHasEntity).Entity = from as Entity;
-                    Logger.Log(LogLevel.Ludacris, $"Injecting Entity of type '{(obj as IHasEntity).Entity?.GetType().FullName}' from '{from.GetType().FullName}' into {obj.GetType().FullName}");
-
-                    if ((obj as IHasEntity).Entity == null)
-                    {
-                        Logger.Log(LogLevel.Warning, $"Entity is null in {obj.GetType().FullName}");
-                    }
-                }
-
-                if (obj is IHasEntities)
-                {
-                    var hasEntities = obj as IHasEntities;
-
-                    hasEntities.Entities = new EntityList();
-                    hasEntities.Entities.Parent = obj;
+                        Parent = obj,
+                        Scene = obj as Scene ?? (obj as Entity)?.ParentEntityList?.Scene
+                    };
                     Logger.Log(LogLevel.Ludacris, $"Creating EntityList in {obj.GetType().FullName}");
                     InitializeObject(hasEntities.Entities, obj);
                 }
 
-                if (obj is TypeOObject typeObject)
-                {
-                    Logger.Log(LogLevel.Debug, $"´Calling Initialize on '{obj.GetType().FullName}'" + (from != null ? $" from '{from.GetType().FullName}'" : ""));
-                    typeObject.DoInitialize();
-                }
+                Logger.Log(LogLevel.Debug, $"´Calling Initialize on '{obj.GetType().FullName}'" + (from != null ? $" from '{from.GetType().FullName}'" : ""));
+                obj.DoInitialize();
+                Events.NotifyChildAdded(obj);
             }
 
-            /// <summary>Removes an initialized object from the context's identifier map.</summary>
+            /// <summary>Unregisters an object and cleans up its entity data. Logic-owned data must be destroyed explicitly.</summary>
             public void DestroyObject(TypeOObject obj)
             {
-                IDToTypeOObjectMap.Remove((obj is IHasParent parent ? parent.FullParentPath : string.Empty) + obj.ID);
+                DestroyObject(obj, new HashSet<TypeOObject>(ReferenceEqualityComparer.Instance));
             }
 
-            private void SetHardwares(object obj)
+            private void DestroyObject(TypeOObject obj, HashSet<TypeOObject> visited)
             {
-                foreach (var property in GetInjectionProperties(obj.GetType()).Hardwares)
-                {
-                    if (!Hardwares.TryGetValue(property.PropertyType, out var hardware))
-                    {
-                        var message = $"Hardware type '{property.PropertyType.Name}' is not loaded for '{obj.GetType().Name}'";
-                        Logger.Log(LogLevel.Fatal, message);
-                        throw new InvalidOperationException(message);
-                    }
-
-                    Logger.Log(LogLevel.Ludacris, $"Hardware '{hardware.GetType().FullName}' injected to property '{property.Name}' on object '{obj.GetType().FullName}'");
-                    property.SetValue(obj, hardware);
-                }
-            }
-
-            private void SetServices(object obj)
-            {
-                foreach (var injection in GetInjectionProperties(obj.GetType()).Services)
-                {
-                    var property = injection.Property;
-                    if (!Services.TryGetValue(property.PropertyType, out var services))
-                    {
-                        var message = $"Service type '{property.PropertyType.Name}' is not loaded for '{obj.GetType().Name}'";
-                        Logger.Log(LogLevel.Fatal, message);
-                        throw new InvalidOperationException(message);
-                    }
-
-                    if (!services.TryGetValue(injection.Id, out var service))
-                    {
-                        var message = $"Service type '{property.PropertyType.Name}' with ID '{injection.Id}' is not loaded for '{obj.GetType().Name}'";
-                        Logger.Log(LogLevel.Fatal, message);
-                        throw new InvalidOperationException(message);
-                    }
-
-                    Logger.Log(LogLevel.Ludacris, $"Service '{service.GetType().FullName}' injected to property '{property.Name}' on object '{obj.GetType().FullName}'");
-                    property.SetValue(obj, service);
-                }
-            }
-
-            private void SetLogger(TypeOObject obj)
-            {
-                var property = GetInjectionProperties(obj.GetType()).Logger;
-                if (property == null)
+                if (!visited.Add(obj))
                     return;
-
-                Logger.Log(LogLevel.Ludacris, $"Logger injected to property '{property.Name}' on object '{obj.GetType().FullName}'");
-                property.SetValue(obj, Logger);
+                var key = (obj is IHasParent parent ? parent.FullParentPath : string.Empty) + obj.ID;
+                if (obj is EntityData && obj.Initialized)
+                {
+                    if (!IDToTypeOObjectMap.TryGetValue(key, out var registeredData) || !ReferenceEquals(registeredData, obj))
+                        throw new InvalidOperationException($"Entity data '{obj.GetType().FullName}' is not registered in this context.");
+                    obj.DoCleanup();
+                }
+                if (obj is not Logic)
+                {
+                    foreach (var property in DataProperties.GetOrAdd(obj.GetType(), FindDataProperties))
+                    {
+                        if (!typeof(EntityData).IsAssignableFrom(property.PropertyType) &&
+                            property.GetCustomAttribute<TypeOInjectAttribute>(inherit: true) == null)
+                            continue;
+                        if (property.GetMethod == null)
+                            throw InjectionError(obj, property, "must have a getter to clean up entity data");
+                        if (property.GetValue(obj) is EntityData data)
+                            DestroyObject(data, visited);
+                    }
+                }
+                if (obj is Entity entity)
+                {
+                    foreach (var data in entity.OwnedData.ToArray())
+                        DestroyObject(data, visited);
+                }
+                if (IDToTypeOObjectMap.TryGetValue(key, out var registered) && ReferenceEquals(registered, obj))
+                    IDToTypeOObjectMap.Remove(key);
+                Events.Detach(obj);
+                if (obj is EntityData ownedData && ownedData.Parent is Entity owner)
+                    owner.ForgetData(ownedData);
             }
 
-            private InjectionProperties GetInjectionProperties(Type type)
+            private void InjectDependencies(TypeOObject obj, TypeOObject from, bool dataPhase)
             {
-                return _injectionProperties.GetOrAdd(type, static objectType =>
+                foreach (var (property, attribute) in GetInjectionProperties(obj.GetType()))
                 {
-                    var properties = objectType.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    return new InjectionProperties
+                    var type = property.PropertyType;
+                    if (typeof(EntityData).IsAssignableFrom(type) != dataPhase)
+                        continue;
+                    if (property.SetMethod == null || property.SetMethod.IsStatic || property.GetIndexParameters().Length != 0)
+                        throw InjectionError(obj, property, "must be a writable instance property without index parameters");
+
+                    object value;
+                    if (type == typeof(Context))
+                        value = this;
+                    else if (typeof(Game).IsAssignableFrom(type))
+                        value = Game;
+                    else if (typeof(Scene).IsAssignableFrom(type))
+                        value = Game.Scenes?.GetScene(type);
+                    else if (typeof(Entity).IsAssignableFrom(type))
+                        value = FindParentEntity(type, from ?? (obj as IHasParent)?.Parent);
+                    else if (typeof(ILogger).IsAssignableFrom(type))
+                        value = Logger;
+                    else if (typeof(IHardware).IsAssignableFrom(type))
                     {
-                        Hardwares = properties
-                            .Where(property => property.PropertyType.GetInterface(nameof(IHardware)) != null)
-                            .ToArray(),
-                        Services = properties
-                            .Where(property => property.PropertyType.IsSubclassOf(typeof(Service)))
-                            .Select(property => (property, property.GetCustomAttribute<ServiceId>()?.Id ?? string.Empty))
-                            .ToArray(),
-                        Logger = properties.FirstOrDefault(property => property.PropertyType == typeof(ILogger))
-                    };
+                        Hardwares.TryGetValue(type, out var hardware);
+                        value = hardware;
+                    }
+                    else if (typeof(Service).IsAssignableFrom(type))
+                    {
+                        value = Services.TryGetValue(type, out var services) &&
+                            services.TryGetValue(attribute.Id, out var service) ? service : null;
+                    }
+                    else if (typeof(EntityData).IsAssignableFrom(type) || obj is Logic)
+                    {
+                        value = ResolveEntityData(obj, from ?? (obj as IHasParent)?.Parent, property);
+                    }
+                    else
+                        throw InjectionError(obj, property, "has an unsupported dependency type");
+
+                    if (value != null && !type.IsInstanceOfType(value))
+                        throw InjectionError(obj, property, $"cannot accept dependency of type '{value.GetType().FullName}'");
+                    if (value == null && !attribute.Optional)
+                        throw InjectionError(obj, property, $"has no available dependency (service ID '{attribute.Id}')");
+
+                    property.SetValue(obj, value);
+                    if (!ReferenceEquals(obj, Logger))
+                        Logger.Log(LogLevel.Ludacris, $"Injected '{type.FullName}' into '{property.Name}' on '{obj.GetType().FullName}'");
+                }
+            }
+
+            private EntityData ResolveEntityData(TypeOObject obj, TypeOObject from, PropertyInfo property)
+            {
+                var type = property.PropertyType;
+                if (obj is Logic && from != null)
+                {
+                    var ownerData = GetOwnerData(from, type);
+                    var matches = ownerData.Where(type.IsInstanceOfType).ToList();
+                    if (matches.Count > 1)
+                        throw InjectionError(obj, property, "matches more than one owned entity data object");
+                    if (matches.Count == 1)
+                        return matches[0];
+                    if (ownerData.Count > 0 && typeof(EntityData).IsAssignableFrom(type))
+                        throw InjectionError(obj, property, "does not match the owner's entity data");
+                }
+
+                if (!typeof(EntityData).IsAssignableFrom(type))
+                    throw InjectionError(obj, property, "has an unsupported dependency type");
+                if (type.IsAbstract || type.IsInterface)
+                    return null;
+                if (type.GetConstructor(Type.EmptyTypes) == null)
+                    throw InjectionError(obj, property, "requires a public parameterless constructor");
+
+                ValidateDataDependencies(obj, property, new HashSet<Type>());
+                var data = (EntityData)Activator.CreateInstance(type);
+                InitializeObject(data, obj);
+                return data;
+            }
+
+            private void ValidateDataDependencies(TypeOObject obj, PropertyInfo property, HashSet<Type> path)
+            {
+                var type = property.PropertyType;
+                if (!path.Add(type))
+                    throw InjectionError(obj, property, "would create a circular entity data dependency");
+                foreach (var (dependency, _) in GetInjectionProperties(type))
+                {
+                    var dependencyType = dependency.PropertyType;
+                    if (typeof(EntityData).IsAssignableFrom(dependencyType) && !dependencyType.IsAbstract)
+                        ValidateDataDependencies(obj, dependency, path);
+                }
+                path.Remove(type);
+            }
+
+            private List<EntityData> GetOwnerData(TypeOObject owner, Type requestedType)
+            {
+                var result = new List<EntityData>();
+                if (owner is Entity entity)
+                    result.AddRange(entity.OwnedData);
+                foreach (var property in DataProperties.GetOrAdd(owner.GetType(), FindDataProperties))
+                {
+                    var declaredType = property.PropertyType;
+                    if (requestedType.IsInterface && declaredType.IsSealed && !requestedType.IsAssignableFrom(declaredType))
+                        continue;
+                    if (!typeof(EntityData).IsAssignableFrom(declaredType) &&
+                        !requestedType.IsAssignableFrom(declaredType) &&
+                        !declaredType.IsAssignableFrom(requestedType))
+                        continue;
+                    if (property.GetMethod == null)
+                        throw InjectionError(owner, property, "must have a getter to share entity data");
+                    if (property.GetValue(owner) is EntityData data && !result.Any(existing => ReferenceEquals(existing, data)))
+                        result.Add(data);
+                }
+                return result;
+            }
+
+            private static PropertyInfo[] FindDataProperties(Type type)
+            {
+                var result = new List<PropertyInfo>();
+                var overridden = new HashSet<MethodInfo>();
+                for (var current = type; current != null; current = current.BaseType)
+                {
+                    foreach (var property in current.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+                    {
+                        var accessor = property.GetMethod ?? property.SetMethod;
+                        if (accessor == null || !overridden.Add(accessor.GetBaseDefinition()) || property.GetIndexParameters().Length != 0)
+                            continue;
+                        if (typeof(EntityData).IsAssignableFrom(property.PropertyType) || property.PropertyType.IsInterface)
+                            result.Add(property);
+                    }
+                }
+                return result.ToArray();
+            }
+
+            private static Entity FindParentEntity(Type type, TypeOObject from)
+            {
+                for (var current = from; current != null; current = (current as IHasParent)?.Parent)
+                {
+                    if (current is Entity entity && type.IsInstanceOfType(entity))
+                        return entity;
+                }
+                return null;
+            }
+
+            private InvalidOperationException InjectionError(TypeOObject obj, PropertyInfo property, string reason)
+            {
+                var message = $"Injection property '{property.Name}' of type '{property.PropertyType.FullName}' on '{obj.GetType().FullName}' {reason}.";
+                if (!ReferenceEquals(obj, Logger))
+                    Logger.Log(LogLevel.Error, message);
+                return new InvalidOperationException(message);
+            }
+
+            private (PropertyInfo Property, TypeOInjectAttribute Attribute)[] GetInjectionProperties(Type type)
+            {
+                return InjectionProperties.GetOrAdd(type, static objectType =>
+                {
+                    var result = new List<(PropertyInfo, TypeOInjectAttribute)>();
+                    var overridden = new HashSet<MethodInfo>();
+                    for (var current = objectType; current != null; current = current.BaseType)
+                    {
+                        foreach (var property in current.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                        {
+                            var accessor = property.GetMethod ?? property.SetMethod;
+                            if (accessor != null && !overridden.Add(accessor.GetBaseDefinition()))
+                                continue;
+                            var attribute = property.GetCustomAttribute<TypeOInjectAttribute>(inherit: true);
+                            if (attribute != null)
+                                result.Add((property, attribute));
+                        }
+                    }
+                    return result.ToArray();
                 });
             }
 

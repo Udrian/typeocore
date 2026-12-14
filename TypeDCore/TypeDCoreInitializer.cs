@@ -65,6 +65,9 @@ namespace TypeDCore
         INodeSelectionModel NodeSelectionModel { get; set; }
         IGameLogModel GameLogModel { get; set; }
         EditorToolModel EditorToolModel { get; set; }
+        DataPanel DataPanel { get; set; }
+        GraphPanel GraphPanel { get; set; }
+        EntityDataTemplateModel EntityDataTemplates { get; set; }
 
         // Commands
         CreateComponentTypeCommand CreateComponentTypeCommand { get; set; }
@@ -81,6 +84,7 @@ namespace TypeDCore
         RestoreNodeCommand RestoreNodeCommand { get; set; }
         TogglePublicNodeCommand TogglePublicNodeCommand { get; set; }
         ChangePropertyCommand ChangePropertyCommand { get; set; }
+        SetEntityDataTemplateCommand SetEntityDataTemplateCommand { get; set; }
         AddCustomPropertyCommand AddCustomPropertyCommand { get; set; }
         EditCustomPropertyCommand EditCustomPropertyCommand { get; set; }
         RemoveCustomPropertyCommand RemoveCustomPropertyCommand { get; set; }
@@ -136,12 +140,13 @@ namespace TypeDCore
             ApplyViewerDisplaySettings();
 
             // Commands
+            EntityDataTemplates = new EntityDataTemplateModel(project, Resources);
             CreateComponentTypeCommand = new CreateComponentTypeCommand(project, Resources);
             CreateEntityTypeCommand = new CreateEntityTypeCommand(project, Resources);
             CreateSceneTypeCommand = new CreateSceneTypeCommand(project, Resources);
             CreateDrawableTypeCommand = new CreateDrawableTypeCommand(project, Resources);
             DeleteComponentTypeCommand = new DeleteComponentTypeCommand(Resources);
-            EditComponentTypeCommand = new EditComponentTypeCommand(Resources);
+            EditComponentTypeCommand = new EditComponentTypeCommand(Resources, EntityDataTemplates);
             ChangeComponentIconCommand = new ChangeComponentIconCommand(Resources);
             SetStartSceneCommand = new SetStartSceneCommand(Resources);
             AddNodeCommand = new AddNodeCommand(Resources);
@@ -150,6 +155,7 @@ namespace TypeDCore
             RestoreNodeCommand = new RestoreNodeCommand(Resources);
             TogglePublicNodeCommand = new TogglePublicNodeCommand(Resources);
             ChangePropertyCommand = new ChangePropertyCommand(Resources);
+            SetEntityDataTemplateCommand = new SetEntityDataTemplateCommand(Resources, EntityDataTemplates);
             AddCustomPropertyCommand = new AddCustomPropertyCommand(Resources);
             EditCustomPropertyCommand = new EditCustomPropertyCommand(Resources);
             RemoveCustomPropertyCommand = new RemoveCustomPropertyCommand(Resources);
@@ -181,9 +187,14 @@ namespace TypeDCore
             PanelModel.AddViewer<ConsoleViewer>();
             PanelModel.AttachPanel("typed_viewer", "Viewer", new ViewerPanel(project), Alignment.Unset);
             PanelModel.AttachPanel("typed_content", "Content", new ContentPanel(project), Alignment.Bottom);
+            DataPanel = new DataPanel(project, Resources, EntityDataTemplates);
+            PanelModel.AttachPanel("typed_data", "Data", DataPanel, Alignment.Bottom);
+            GraphPanel = new GraphPanel(project, Resources);
+            PanelModel.AttachPanel("typed_graph", "Graph", GraphPanel, Alignment.Bottom);
 
             // Data
             ComponentProvider.AddBaseTypeComponent(CoreComponent.EntityComponent());
+            ComponentProvider.AddBaseTypeComponent(CoreComponent.EntityDataComponent());
             ComponentProvider.AddBaseTypeComponent(CoreComponent.SceneComponent());
             ComponentProvider.AddBaseTypeComponent(CoreComponent.LogicComponent());
             ComponentProvider.AddBaseTypeComponent(CoreComponent.DrawableComponent());
@@ -212,6 +223,7 @@ namespace TypeDCore
             RestoreNodeCommand.Dispose();
             TogglePublicNodeCommand.Dispose();
             ChangePropertyCommand.Dispose();
+            SetEntityDataTemplateCommand.Dispose();
             AddCustomPropertyCommand.Dispose();
             EditCustomPropertyCommand.Dispose();
             RemoveCustomPropertyCommand.Dispose();
@@ -249,10 +261,16 @@ namespace TypeDCore
             // Viewers
             PanelModel.DetachPanel("typed_viewer");
             PanelModel.DetachPanel("typed_content");
+            PanelModel.DetachPanel("typed_data");
+            DataPanel.Dispose();
+            PanelModel.DetachPanel("typed_graph");
+            GraphPanel.Dispose();
+            EntityDataTemplates.Dispose();
             PanelModel.RemoveViewer<ConsoleViewer>();
 
             // Data
             ComponentProvider.RemoveBaseTypeComponent(CoreComponent.EntityComponent());
+            ComponentProvider.RemoveBaseTypeComponent(CoreComponent.EntityDataComponent());
             ComponentProvider.RemoveBaseTypeComponent(CoreComponent.SceneComponent());
             ComponentProvider.RemoveBaseTypeComponent(CoreComponent.LogicComponent());
             ComponentProvider.RemoveBaseTypeComponent(CoreComponent.DrawableComponent());
@@ -267,6 +285,7 @@ namespace TypeDCore
             var baseType = hook.BaseComponent?.RootBaseComponent.FullName;
             if (hook.Project != Project || hook.Result != null ||
                 (baseType != null && baseType != typeof(TypeOEngine.Typedeaf.Core.Entities.Entity).FullName &&
+                 baseType != typeof(TypeOEngine.Typedeaf.Core.Entities.EntityData).FullName &&
                  baseType != typeof(TypeOEngine.Typedeaf.Core.Entities.Drawables.Drawable).FullName &&
                  baseType != typeof(TypeOEngine.Typedeaf.Core.Scene).FullName))
                 return;
@@ -531,6 +550,7 @@ namespace TypeDCore
                 hook.Menu.Items.Add(new MenuItem { IsSeparator = true });
                 var root = component.RootBaseComponent.FullName;
                 if (root == typeof(TypeOEngine.Typedeaf.Core.Entities.Entity).FullName ||
+                    root == typeof(TypeOEngine.Typedeaf.Core.Entities.EntityData).FullName ||
                     root == typeof(TypeOEngine.Typedeaf.Core.Scene).FullName ||
                     root == typeof(TypeOEngine.Typedeaf.Core.Entities.Drawables.Drawable).FullName)
                 {
@@ -774,6 +794,15 @@ namespace TypeDCore
             }
 
             var propertyTarget = hook.SelectedComponent ?? hook.OpenedComponent;
+            var dataCommand = new ComponentCommandData { Project = hook.Project, Component = propertyTarget };
+            if (SetEntityDataTemplateCommand.CanExecute(dataCommand))
+            {
+                hook.Menu.Items.Add(new MenuItem("Set EntityData _Template...", _ =>
+                    EditorCommandRegistry.Execute("entity-data.set-template", dataCommand)));
+                if (!string.IsNullOrEmpty(EntityDataTemplateModel.LinkId(propertyTarget)))
+                    hook.Menu.Items.Add(new MenuItem("_Unlink EntityData Template", _ =>
+                        SetEntityDataTemplateCommand.Unlink(propertyTarget)));
+            }
             if (propertyTarget != null && !propertyTarget.ReadOnly && !propertyTarget.Removed)
             {
                 var componentCommandData = new ComponentCommandData { Project = Project, Component = propertyTarget };
@@ -1097,6 +1126,7 @@ namespace TypeDCore
 
         public void ExtractProperties(ExtractPropertiesHook hook)
         {
+            EntityDataTemplateModel.AddEditorProperty(hook);
             if (ComponentModel.IsOfType(hook.Component, typeof(Game)))
             {
                 var startingScene = Property.CreateDynamicComboBox(

@@ -1,4 +1,4 @@
-﻿using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
+using TypeOEngine.Typedeaf.Core.Attributes;
 
 namespace TypeOEngine.Typedeaf.Core
 {
@@ -9,11 +9,11 @@ namespace TypeOEngine.Typedeaf.Core
         /// </summary>
         /// <remarks>This class provides a foundation for services that require a shared context for their
         /// operations. Derived classes can access the context through the protected <see cref="Context"/> property.</remarks>
-        public abstract class Service : TypeOObject, IHasContext
+        public abstract class Service : TypeOObject
         {
-            Context IHasContext.Context { get; set; }
             /// <summary>Gets the context in which this service operates.</summary>
-            protected Context Context { get => (this as IHasContext).Context; }
+            [TypeOInject]
+            protected Context Context { get; private set; }
 
             /// <summary>
             /// Initializes a new instance of the <see cref="Service"/> class.

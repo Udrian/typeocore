@@ -11,7 +11,7 @@ namespace TypeDCore.Code.Drawable
     /// <remarks>This class is responsible for generating code related to drawable components, including
     /// initialization, drawing, and cleanup methods. It extends the <see cref="ComponentTypeCode"/> base class and
     /// provides functionality specific to drawable entities.</remarks>
-    public partial class DrawableCode : ComponentTypeCode
+    public partial class DrawableCode : EventComponentCode
     {
         // Properties
         /// <summary>

@@ -14,7 +14,7 @@ namespace TypeDCore.Code.Entity
     /// behaviors, such as updating and drawing, based on the interfaces implemented by the associated <see cref="Component"/>. It
     /// dynamically adds functions for initialization, cleanup, updating, and drawing depending on the <see cref="Component"/>'s
     /// capabilities.</remarks>
-    public partial class EntityCode : ComponentTypeCode
+    public partial class EntityCode : EventComponentCode
     {
         // Properties
         /// <summary>

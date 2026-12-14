@@ -1,15 +1,22 @@
+using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 
 namespace TypeOEngine.Typedeaf.Core.Engine
 {
     /// <summary>Creates, stores, and switches between a game's scenes.</summary>
-    public class SceneManager : TypeOObject, IHasContext //TODO: Maybe change to a "GameContext class"
+    public class SceneManager : TypeOObject
     {
-        Context IHasContext.Context { get; set; }
+        /// <summary>Gets the global signal emitted when the active scene changes.</summary>
+        [TypeOEvent(Global = true)]
+        public EventSignal<SceneChangedEvent> SceneChanged { get; private set; }
+
         /// <summary>Gets the context associated with this scene manager.</summary>
-        protected Context Context { get => (this as IHasContext).Context; set => (this as IHasContext).Context = value; }
+        [TypeOInject]
+        protected Context Context { get; set; }
+        [TypeOInject]
         private ILogger Logger { get; set; }
 
         private Dictionary<Type, Scene> Scenes { get; set; }
@@ -45,6 +52,38 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             }
 
             //TODO: Should we cleanup Canvas as well?
+        }
+
+        /// <summary>Gets an existing scene of the requested type without creating or activating one.</summary>
+        /// <remarks>An exact type match takes precedence. Otherwise a single assignable scene is returned,
+        /// or the compatible current scene when multiple scenes match. Returns null when no scene can be selected.</remarks>
+        public S GetScene<S>() where S : Scene
+        {
+            return GetScene(typeof(S)) as S;
+        }
+
+        /// <summary>Gets an existing scene by type, without creating or activating one.</summary>
+        /// <param name="type">The requested scene type.</param>
+        /// <returns>The exact match, single assignable match, or compatible current scene for ambiguous matches; otherwise null.</returns>
+        public Scene GetScene(Type type)
+        {
+            ArgumentNullException.ThrowIfNull(type);
+            if (!typeof(Scene).IsAssignableFrom(type))
+                throw new ArgumentException("The requested type must derive from Scene.", nameof(type));
+
+            if (Scenes.TryGetValue(type, out var exact))
+                return exact;
+
+            Scene match = null;
+            foreach (var scene in Scenes.Values)
+            {
+                if (!type.IsInstanceOfType(scene))
+                    continue;
+                if (match != null)
+                    return Scenes.Values.Contains(CurrentScene) && type.IsInstanceOfType(CurrentScene) ? CurrentScene : null;
+                match = scene;
+            }
+            return match;
         }
 
         /// <summary>Creates, initializes, and returns a scene of the specified type, or returns the existing scene.</summary>
@@ -128,6 +167,7 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             CurrentScene = toScene;
             fromScene?.OnExit(toScene);
             toScene?.OnEnter(fromScene);
+            SceneChanged.Emit(new SceneChangedEvent(fromScene, toScene));
 
             return Scenes[type];
         }
@@ -143,6 +183,7 @@ namespace TypeOEngine.Typedeaf.Core.Engine
             CurrentScene = toScene;
             fromScene?.OnExit(toScene);
             toScene?.OnEnter(fromScene);
+            SceneChanged.Emit(new SceneChangedEvent(fromScene, toScene));
 
             return Scenes[typeof(S)] as S;
         }

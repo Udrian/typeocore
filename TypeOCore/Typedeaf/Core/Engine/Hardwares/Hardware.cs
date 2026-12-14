@@ -1,4 +1,4 @@
-﻿using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
+using TypeOEngine.Typedeaf.Core.Attributes;
 
 namespace TypeOEngine.Typedeaf.Core
 {
@@ -7,14 +7,14 @@ namespace TypeOEngine.Typedeaf.Core
         /// <summary>
         /// Represents an abstract base class for hardware components, providing a common foundation for hardware-related objects.
         /// </summary>
-        /// <remarks>This class implements the <see cref="IHasContext"/> interface, allowing it to
-        /// associate a <see cref="Context"/> object with the hardware instance. Derived classes should extend this
+        /// <remarks>The runtime injects a <see cref="Context"/> into the hardware instance.
+        /// Derived classes should extend this
         /// type to define specific hardware behaviors and properties.</remarks>
-        public abstract class Hardware : TypeOObject, IHasContext
+        public abstract class Hardware : TypeOObject
         {
-            Context IHasContext.Context { get; set; }
             /// <summary>Gets or sets the context associated with this hardware instance.</summary>
-            protected Context Context { get => (this as IHasContext).Context; set => (this as IHasContext).Context = value; }
+            [TypeOInject]
+            protected Context Context { get; set; }
 
             /// <summary>
             /// Initializes a new instance of the <see cref="Hardware"/> class.

@@ -6,7 +6,7 @@ namespace TypeDCore.Code.Drawable
     /// <summary>
     /// Generates TypeD initialization code for drawable component types.
     /// </summary>
-    public partial class DrawableCode : ComponentTypeCode
+    public partial class DrawableCode : EventComponentCode
     {
         /// <summary>
         /// Adds the generated initialization override for a drawable type.
@@ -14,6 +14,8 @@ namespace TypeDCore.Code.Drawable
         protected override void InitTypeDClass()
         {
             AddFunction(new Function("protected override void Initialize()", () => {
+                if (!IsBaseComponentType)
+                    Writer.AddLine("base.Initialize();");
                 TypeDInitializeCode();
                 if (IsBaseComponentType)
                 {

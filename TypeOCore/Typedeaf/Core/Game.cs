@@ -1,8 +1,8 @@
-﻿using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
-using TypeOEngine.Typedeaf.Core.Engine.Graphics;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
-using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 
 namespace TypeOEngine.Typedeaf.Core
@@ -15,10 +15,18 @@ namespace TypeOEngine.Typedeaf.Core
     /// must implement the <see cref="Update(double)"/> and <see cref="Draw"/> methods to define the game's update and
     /// rendering behavior. The game operates within a <see cref="Context"/>, which manages the overall state and
     /// lifecycle of the game. The <see cref="Exit"/> method can be used to terminate the game gracefully.</remarks>
-    public abstract class Game : TypeOObject, IHasContext
+    public abstract class Game : TypeOObject
     {
-        Context IHasContext.Context { get; set; }
-        private Context Context { get => (this as IHasContext).Context; set => (this as IHasContext).Context = value; }
+        /// <summary>Gets the global signal emitted after the game is initialized.</summary>
+        [TypeOEvent(Global = true)]
+        public EventSignal<GameStartedEvent> GameStarted { get; private set; }
+
+        /// <summary>Gets the global signal emitted before game cleanup.</summary>
+        [TypeOEvent(Global = true)]
+        public EventSignal<GameExitingEvent> GameExiting { get; private set; }
+
+        [TypeOInject]
+        private Context Context { get; set; }
 
         /// <summary>
         /// Gets the name associated with the current context.

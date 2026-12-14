@@ -9,6 +9,7 @@ using TypeD.Models.Providers.Interfaces;
 using TypeD.View.TreeNodes;
 using TypeDCore.Commands.Data;
 using TypeDCore.View.Dialogs.Project;
+using TypeDCore.Models;
 
 namespace TypeDCore.Commands
 {
@@ -23,9 +24,11 @@ namespace TypeDCore.Commands
         private readonly IHookModel HookModel;
         private readonly ILogModel LogModel;
         private readonly IDisposable Registration;
+        private readonly EntityDataTemplateModel Templates;
 
-        public EditComponentTypeCommand(IResourceModel resourceModel) : base(resourceModel)
+        public EditComponentTypeCommand(IResourceModel resourceModel, EntityDataTemplateModel templates) : base(resourceModel)
         {
+            Templates = templates;
             ComponentProvider = ResourceModel.Get<IComponentProvider>();
             CommandHistoryModel = ResourceModel.Get<ICommandHistoryModel>();
             NodeSelectionModel = ResourceModel.Get<INodeSelectionModel>();
@@ -98,7 +101,11 @@ namespace TypeDCore.Commands
                     if (opened != null && NodeSelectionModel.Project == project
                         && (opened.FullName == component.FullName || opened.FullName == newFullName))
                         ComponentModel.Close(project, opened);
+                    var fromType = from == oldPath ? component.FullName : newFullName;
+                    var toType = to == newPath ? newFullName : component.FullName;
+                    Templates.ValidateTypeRename(fromType, toType);
                     ComponentDefinitionEdit.Write(from, to, expected, replacement);
+                    Templates.RenameType(fromType, toType);
                     RefreshTree(project, from, to);
                 }
 

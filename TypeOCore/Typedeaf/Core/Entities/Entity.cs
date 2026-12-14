@@ -1,4 +1,6 @@
+using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
@@ -21,10 +23,18 @@ namespace TypeOEngine.Typedeaf.Core
         /// behavior as needed. The <see cref="Initialize"/> method sets up the drawable and logic managers, while the 
         /// <see cref="Remove"/> method handles cleanup and removal of the entity from its parent list and  associated
         /// systems.</remarks>
-        public class Entity : TypeOObject, IHasContext, IHasEntities, IHasParent
+        public class Entity : TypeOObject, IHasEntities, IHasParent
         {
-            Context IHasContext.Context { get; set; }
-            internal Context Context { get => (this as IHasContext).Context; set => (this as IHasContext).Context = value; }
+            /// <summary>Gets the signal emitted when a child is initialized.</summary>
+            [TypeOEvent]
+            public EventSignal<ChildAddedEvent> ChildAdded { get; private set; }
+
+            /// <summary>Gets the signal emitted when a child is cleaned up or destroyed.</summary>
+            [TypeOEvent]
+            public EventSignal<ChildRemovedEvent> ChildRemoved { get; private set; }
+
+            [TypeOInject]
+            internal Context Context { get; set; }
 
             /// <summary>
             /// Gets or sets the collection of child entities owned by this entity.
@@ -37,6 +47,8 @@ namespace TypeOEngine.Typedeaf.Core
             public TypeOObject Parent { get; internal set; }
 
             internal EntityList ParentEntityList { get; set; } //TODO: This should change to something else
+            private readonly List<EntityData> _data = new();
+            internal IReadOnlyList<EntityData> OwnedData => _data;
 
             /// <summary>
             /// Gets the draw stack used to manage and render drawable elements.
@@ -72,6 +84,44 @@ namespace TypeOEngine.Typedeaf.Core
             public Entity()
             {
             }
+
+            /// <summary>Creates and initializes a separately owned data child.</summary>
+            public T CreateData<T>(string id = null) where T : EntityData, new()
+                => (T)CreateData(typeof(T), id);
+
+            /// <summary>Creates and initializes a separately owned data child of the specified type.</summary>
+            public EntityData CreateData(Type type, string id = null)
+            {
+                ArgumentNullException.ThrowIfNull(type);
+                if (!typeof(EntityData).IsAssignableFrom(type) || type.IsAbstract || type.GetConstructor(Type.EmptyTypes) == null)
+                    throw new ArgumentException("The data type must be concrete and have a public parameterless constructor.", nameof(type));
+                if (!string.IsNullOrEmpty(id) && _data.Any(data => data.ID == id))
+                    throw new InvalidOperationException($"Entity data with ID '{id}' already exists.");
+                if (Context == null || WillBeDeleted)
+                    throw new InvalidOperationException("The entity must be active in a context to create data.");
+
+                var data = (EntityData)Activator.CreateInstance(type);
+                data.Parent = this;
+                data.ID = id;
+                Context.InitializeObject(data, this);
+                _data.Add(data);
+                return data;
+            }
+
+            /// <summary>Gets an owned data child by its local identifier and type.</summary>
+            public T GetDataByID<T>(string id) where T : EntityData
+                => _data.OfType<T>().FirstOrDefault(data => data.ID == id);
+
+            /// <summary>Destroys an owned data child.</summary>
+            public void DestroyData(EntityData data)
+            {
+                ArgumentNullException.ThrowIfNull(data);
+                if (!_data.Contains(data))
+                    throw new InvalidOperationException("The data is not owned by this entity.");
+                Context.DestroyObject(data);
+            }
+
+            internal void ForgetData(EntityData data) => _data.Remove(data);
 
             /// <summary>
             /// Initializes the drawable and logic managers for the current context.

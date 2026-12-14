@@ -4,7 +4,7 @@ using System.Linq;
 using TypeD.Commands;
 using TypeD.ViewModel;
 using TypeD.Models.Interfaces;
-using TypeDCore.Commands.Data;
+using TypeD.Models.Data;
 using TypeD.Helpers;
 using TypeOEngine.Typedeaf.Core;
 
@@ -38,11 +38,15 @@ namespace TypeDCore.Commands
 
         public override bool CanExecute(AddNodeCommandData parameter)
         {
-            return parameter?.Project != null && GetParents(parameter).Count > 0;
+            return parameter?.Project != null && GetParents(parameter).Any(parent =>
+                parameter.Definition == null || CanAdd(parent, parameter.Definition));
         }
 
         private List<TypeD.Models.Data.Component> GetParents(AddNodeCommandData parameter)
         {
+            if (parameter.Definition != null)
+                return parameter.Node is { ReadOnly: false, Removed: false, Template.CanHaveChildren: true }
+                    ? new List<Component> { parameter.Node } : new List<Component>();
             var selected = NodeSelectionModel.SelectedNodes.ToList();
             if (parameter.Node != null && !selected.Contains(parameter.Node))
                 selected = new List<TypeD.Models.Data.Component> { parameter.Node };
@@ -53,6 +57,7 @@ namespace TypeDCore.Commands
 
         public override async void Execute(AddNodeCommandData parameter)
         {
+            if (parameter?.Project == null) return;
             var parents = GetParents(parameter);
             var primary = parameter.Node ?? NodeSelectionModel.SelectedNode;
             var parentComponent = primary != null && parents.Contains(primary) ? primary : parents.FirstOrDefault();
@@ -66,21 +71,16 @@ namespace TypeDCore.Commands
             }
 
             var nameFilter = new FilterHelper { Exclude = $"{excludeComponent.FullName};" };
-            var typeFilter = new FilterHelper { Exclude = $"{typeof(Game).FullName};{typeof(TypeOEngine.Typedeaf.Core.Scene).FullName};{typeof(TypeOEngine.Typedeaf.Core.Engine.Graphics.Window).FullName};{typeof(TypeOEngine.Typedeaf.Core.Engine.DrawStack).FullName};" };
-            parentComponent.Template.ChildrenFilter(typeFilter);
-            var selected = await ResourceModel.Get<IEditorDialogModel>().SelectComponentAsync(parameter.Project, typeFilter, nameFilter, true);
+            var typeFilter = TypeFilter(parentComponent);
+            var selected = parameter.Definition ??
+                await ResourceModel.Get<IEditorDialogModel>().SelectComponentAsync(parameter.Project, typeFilter, nameFilter, true);
             if (selected != null)
             {
                 var undoActions = new List<Action>();
                 var redoActions = new List<Action>();
                 foreach (var parent in parents)
                 {
-                    var filter = new TypeD.Helpers.FilterHelper();
-                    parent.Template?.ChildrenFilter(filter);
-                    if (!ReferenceEquals(parent, parentComponent)
-                        && !(filter.Filters ?? string.Empty).Contains($"{selected.RootBaseComponent.FullName};"))
-                        continue;
-                    if (parent.Template?.CanAddChild(selected) == false)
+                    if (!CanAdd(parent, selected))
                         continue;
 
                     var previousChildren = new HashSet<TypeD.Models.Data.Component>(parent.Children);
@@ -106,6 +106,28 @@ namespace TypeDCore.Commands
                     () => undoActions.ForEach(action => action()),
                     () => redoActions.ForEach(action => action()));
             }
+        }
+
+        private static FilterHelper TypeFilter(Component parent)
+        {
+            var filter = new FilterHelper
+            {
+                ExactMatch = true,
+                Exclude = $"{typeof(Game).FullName};{typeof(Scene).FullName};{typeof(TypeOEngine.Typedeaf.Core.Engine.Graphics.Window).FullName};{typeof(TypeOEngine.Typedeaf.Core.Engine.DrawStack).FullName};"
+            };
+            parent.Template.ChildrenFilter(filter);
+            return filter;
+        }
+
+        private static bool CanAdd(Component parent, Component definition)
+        {
+            if (parent.ReadOnly || parent.Removed || parent.Template?.CanHaveChildren != true)
+                return false;
+            var root = parent;
+            while (root.ParentComponent != null) root = root.ParentComponent;
+            return root.FullName != definition.FullName &&
+                !TypeFilter(parent).Filter(definition.RootBaseComponent.FullName) &&
+                parent.Template.CanAddChild(definition);
         }
     }
 }

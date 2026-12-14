@@ -1,3 +1,4 @@
+using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
@@ -39,6 +40,7 @@ public class DefaultLoggerTests
 
     public sealed class LoggingGame : Game
     {
+        [TypeOInject]
         public ILogger Logger { get; set; }
         public int UpdateThreadId { get; private set; }
 

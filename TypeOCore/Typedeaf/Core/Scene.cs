@@ -1,9 +1,9 @@
-﻿using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
-using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 
@@ -19,10 +19,22 @@ namespace TypeOEngine.Typedeaf.Core
     /// <see cref="Update(double)"/> and <see cref="Draw"/> methods to define the scene's behavior and rendering logic.
     /// Additionally, the <see cref="OnEnter(Scene)"/> and <see cref="OnExit(Scene)"/> methods must be implemented to
     /// handle transitions between scenes. </para></remarks>
-    public abstract class Scene : TypeOObject, IHasEntities, IHasContext
+    public abstract class Scene : TypeOObject, IHasEntities
     {
-        Context IHasContext.Context { get; set; }
-        private Context Context { get => (this as IHasContext).Context; set => (this as IHasContext).Context = value; }
+        /// <summary>Gets the signal emitted when a child is initialized.</summary>
+        [TypeOEvent]
+        public EventSignal<ChildAddedEvent> ChildAdded { get; private set; }
+
+        /// <summary>Gets the signal emitted when a child is cleaned up or destroyed.</summary>
+        [TypeOEvent]
+        public EventSignal<ChildRemovedEvent> ChildRemoved { get; private set; }
+
+        /// <summary>Gets the global signal emitted when the active scene changes.</summary>
+        [TypeOEvent(Global = true)]
+        public EventSignal<SceneChangedEvent> SceneChanged { get; private set; }
+
+        [TypeOInject]
+        private Context Context { get; set; }
 
         /// <summary>
         /// Gets the collection of scenes available in the application.

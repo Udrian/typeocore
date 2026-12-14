@@ -14,7 +14,284 @@ Child logic is created through the parent's `Logics` manager and the context's
 as generated properties, and inherited logic children support property overrides
 and removal. `Pause` skips updates without removing the logic.
 
+## Runtime dependency injection
+
+Mark writable properties on a `TypeOObject` with
+`[TypeOEngine.Typedeaf.Core.Attributes.TypeOInject]`. Dependencies are assigned before
+`Initialize`, including private properties declared by base classes.
+Unmarked properties are never injected.
+
+Supported property types are `Context`, `Game`, `Scene`, `Entity`, `ILogger`, `EntityData`
+(including compatible concrete implementations), hardware interfaces, and
+registered service types. Game, Scene, EntityData, and Entity properties may use derived
+types. Scene resolves through `Game.Scenes.GetScene` using the property type:
+an exact registered type wins, followed by a single assignable scene. If multiple
+scenes match, the compatible `CurrentScene` is used; otherwise no scene is selected.
+Entity resolution walks from the initialization source (or the object's parent
+when no source is supplied) through `IHasParent.Parent`, returning the nearest
+entity assignable to the property's type. Context is injected directly into an
+attributed property; no context interface is required.
+
+Use `[TypeOInject("primary")]` to select a named service (the default ID is `""`).
+Unavailable dependencies and incompatible types throw descriptive
+`InvalidOperationException`s. `[TypeOInject(Optional = true)]` permits a missing
+dependency to be null; internal entity lists use this for their Entity link.
+Their owning Scene is assigned structurally when the list is created, so inactive
+scenes keep their own entity draw/update stacks regardless of the current scene.
+Unsupported types, read-only properties, static properties, and indexers
+are configuration errors even when optional.
+
+## Entity data
+
+In TypeDitor, select **EntityData** in the Create Component dialog to create an
+entity data type or derive one from an existing entity data component. Add custom
+properties there and implement `InternalInitialize` and `Cleanup` in its generated
+source. Entity data components are leaf types and can be added as children of an
+entity. Each child creates a separate owned data instance, including when the
+entity also has an injected property of the same type. Public child nodes expose
+their instances to game code. Data children are initialized during entity
+initialization, and their editor property overrides are applied afterward.
+They are cleaned up with their entity.
+
+Open **View > Panels > Data** to see placed entity data children in a table. Choose an exact
+EntityData type, then edit its properties (except ID and Name) using the same editors and undo history
+as the properties panel. Search by entity path, data ID, or value, and select a
+namespace to restrict the owning components to that namespace and its children.
+Drag a column divider to resize it, or double-click it to fit its contents.
+Repeated inherited placements are shown only in their closest component
+definition, even when a namespace or search filter is applied. Entity definitions
+themselves and live runtime instances are not listed.
+
+Switch the Data panel to **Data templates** to add and edit named templates for the
+selected exact EntityData type. In **Edit instances**, select a template in a row,
+or right-click an EntityData node and choose **Set EntityData Template**. Linked
+fields are read-only and follow template edits; select **No template** or use
+**Unlink EntityData Template** to edit the instance independently. Templates are
+stored in the project's `TypeO/editor/entity-data-templates.json`; the editor
+writes their applied values to component data and generated game code.
+
+Derive data from `EntityData` and mark the owner's writable concrete data
+property with `[TypeOInject]`. TypeO creates a separate instance for each owner,
+injects its dependencies, and calls its protected `Initialize` before the owner's
+initialization. The data type needs a public parameterless constructor.
+When an owner is destroyed, `Context.DestroyObject` finds its current concrete
+`EntityData` properties and injected interface properties through reflection,
+cleans up their data, and unregisters it. Override
+the data's `Cleanup` to release its resources. Initialization failures are not
+rolled back automatically.
+
+An owned `Logic` can mark a compatible data property with `[TypeOInject]` to
+receive the owner's existing instance, including through an interface implemented
+by the data class. If the owner has no data, a concrete data property on the
+logic creates data owned by that logic instead. A logic that owns its data must
+inject `Context` and call `Context.DestroyObject(data)` in its `Cleanup`;
+destroying logic never automatically cleans its data, which may be shared.
+Multiple matching instances (including data children) or an incompatible owner cause an injection error. TypeO finds the
+current data value by reflecting over the owner's data properties, including
+private, inherited, and unmarked properties.
+
+## Events
+
+### Editor event graph
+
+Open **View > Panels > Graph**, then open or focus an Entity, Scene,
+Drawable, or EntityData component. The graph shows the component and all of its
+descendants (a Scene therefore shows its entire component tree).
+
+- Node titles show the component icon and name first, with its type and ID
+  path afterward. Each node lists only its public, inherited `EventSignal<T>`
+  properties marked with `[TypeOEvent]`, even without connections. Ports show the
+  property name and payload type; tooltips show the global or local scope.
+  Build the game after adding or changing signal properties so the editor can
+  discover them; before a class is built, only its loaded base class's signals
+  are available. Each node's visibility button uses a list icon for all events
+  and a filter icon for connected events only. Its tooltip describes the current
+  mode and what clicking will do. This per-node setting is saved with the
+  layout and supports undo/redo; hiding ports never removes connections.
+- Drag an event output to a node's **New Handle** input to create a generated
+  handler. Each connection gets its own handler row; right-click that row to
+  disconnect it. The same output can create multiple handlers on a node.
+- Attributed input handlers appear on the left of component nodes, alongside
+  outputs on the right. Drag an output to a named input to invoke that target's
+  method. Parameterless inputs accept any payload; typed inputs accept their
+  payload type and derived types. Incompatible connections are rejected.
+  Right-click an input to disconnect its incoming connections. Connected-only
+  mode filters both inputs and outputs.
+- `IDrawable` exposes **Hide** and **Show**, which change `Hidden`. `IUpdatable`
+  exposes **Pause** and **Unpause**, which change `Pause`. These inputs do not
+  prevent queued events from resuming a paused target.
+- The **Global** node is always included, even without saved layout or
+  connections, and cannot be deleted. It lists exposed global signals and can
+  be moved and resized like other nodes.
+- Title bars are blue for the opened component, green for children, and purple
+  for the global node.
+- Right-click a component's title bar for the same context menu as in the
+  Component Explorer, including actions contributed by editor modules.
+- Drag node headers to arrange the graph, and their bottom-right handles to
+  resize them. Sizes are saved with the layout and support undo/redo. Nodes cannot
+  shrink below the size needed to keep their visible ports displayed; connections
+  follow the node's right edge when its width changes. Right-click a port to disconnect
+  its events. Edits and positions support
+  undo/redo.
+- Use **+ Group** to add a group box. Its **...** button edits the name and
+  background color or deletes the group without deleting its nodes. Drag a node
+  completely inside a group to attach it; drag it partly or completely out to
+  detach it. When groups overlap, the most recently created group that fully
+  contains the node receives it. Moving a group moves its attached nodes;
+  resizing it leaves them in place and cannot shrink past their bounds. Group
+  layout and membership are saved and support undo/redo. Use the arrow in the
+  group header to collapse or expand it. Collapsed groups hide their nodes and
+  internal connections; connections to other nodes remain visible on the group.
+  Moving a collapsed group also moves its hidden nodes.
+- Use the mouse wheel to zoom around the pointer and hold the middle mouse button
+  to pan, just like the viewer. The graph has no canvas edges: navigation and node
+  placement extend in every direction, including negative coordinates.
+- The canvas has a dark blue-gray background with minor and major grid lines that
+  follow zoom and pan. Grid spacing coarsens when zooming out to stay readable.
+- Context menus open
+  at the click position and resize to their items, including on repeated openings.
+- Drag a component definition from the Component Browser onto a graph node to add
+  it as that node's child, or onto the background to add it to the opened component.
+  Drops use the normal add-child command, child filters, and undo/redo.
+
+Connections store the signal property name, payload type, and named target input in the component
+JSON's `EventGraph`, alongside the layout. Legacy type-only connections are
+migrated when exactly one exposed signal matches; ambiguous or missing matches
+remain visible as validation errors and must be disconnected and rewired.
+Subscriptions
+are generated in the opened component's initialization, after its children exist.
+Endpoints are resolved once through the normal object managers and captured as
+direct references; event delivery does not search the component tree.
+Named input connections call the target's existing method without generating
+partial handler stubs. For generated-handler connections, empty partial handler implementations are added once to its user `.cs` file when
+code is saved; put your response there. A handler targeting a descendant receives
+that instance as `target`, followed by the event as `e`. Disconnecting a handler
+keeps its implementation and declaration, without subscribing it, so user code is
+never deleted and undo does not break compilation.
+
+A regular node's ports subscribe directly to its exposed signals. Local signals
+notify only their own subscribers; they never propagate to parents, siblings,
+or children, even if those objects expose identically named signals.
+Global signals are shared by name and compatible payload type throughout the
+game. Use explicit graph connections or direct subscriptions to communicate
+with other objects.
+Child-added/removed signals are exposed only by
+child-owning `IHasEntities` components (Scene and Entity), not by every TypeOObject.
+They belong on the parent's endpoint. Initial child creation occurs before graph
+subscriptions are installed,
+so those initial notifications are not replayed. Subscriptions are removed when
+the graph owner or source is cleaned up. Missing nodes/types remain visible as
+validation errors; remove or repair their connections before regenerating code.
+
+### Runtime API
+
+Expose custom inputs with `TypeOEventHandlerAttribute` on public instance `void`
+methods. Use no parameters, or one parameter derived from `TypeOEvent`. An
+optional attribute name overrides the method name; input names must be unique.
+Inherited methods and attributed interface implementations are discovered too.
+Build the game after adding or changing custom input methods. Defaults declared
+by the component's interfaces are available before its class is built.
+
+```csharp
+[TypeOEventHandler]
+public void HideWhenTriggered() => Hidden = true;
+
+[TypeOEventHandler("ReactToDeath")]
+public void PlayerDied(PlayerDiedEvent e) => Console.WriteLine(e.Score);
+```
+
+Graph connections invoke these inputs automatically. Code can also invoke a bound
+input with `target.Events.HandleInput("ReactToDeath", payload)` after initialization.
+Handler exceptions propagate normally; they are not swallowed or wrapped in
+reflection exceptions.
+
+Define a payload by deriving from
+`TypeOEngine.Typedeaf.Core.Engine.Events.TypeOEvent`, then expose a signal property
+with `TypeOEngine.Typedeaf.Core.Attributes.TypeOEventAttribute`. The engine binds
+public attributed `EventSignal<T>` properties before `Initialize`, including
+inherited properties with private setters. A get-only property can instead be
+initialized with `= new();`. Unmarked or non-public properties are not exposed
+or automatically bound. Subscribe and emit from `Initialize` or later, not the
+constructor.
+
+```csharp
+using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
+
+public class PlayerDiedEvent : TypeOEvent { public int Score { get; init; } }
+public class HitEvent : TypeOEvent { public int Damage { get; init; } }
+
+public class Player : TypeOEngine.Typedeaf.Core.Entities.Entity
+{
+    [TypeOEvent(Global = true)]
+    public EventSignal<PlayerDiedEvent> PlayerDied { get; private set; }
+
+    [TypeOEvent]
+    public EventSignal<HitEvent> Hit { get; private set; }
+
+    public int Health { get; private set; } = 10;
+
+    protected override void Initialize()
+    {
+        base.Initialize();
+        Hit.Subscribe(e => Health -= e.Damage);
+    }
+
+    public void TakeHit(int damage) => Hit.Emit(new HitEvent { Damage = damage });
+    public void Die(int score) => PlayerDied.Queue(new PlayerDiedEvent { Score = score });
+}
+```
+
+`signal.Subscribe(handler)` returns an `IDisposable`; dispose it or call
+`signal.Unsubscribe(handler)` to remove that handler. Local signal subscribers
+observe only that signal's emissions. Different objects and property names
+remain independent even if their payload types are identical. Global signals
+notify subscribers to that named global signal anywhere
+in the game. Local and global subscriptions are separate. Base-payload
+subscribers also receive derived payloads. Setting `Handled` stops further
+delivery; `signal.Emit` returns whether the event was handled.
+
+`signal.Emit` calls handlers immediately on the calling thread. `signal.Queue`
+defers delivery to the start of the next frame on the update thread
+(`Context.Events.DispatchQueued`); emissions queued while dispatching wait for
+the following frame, and queued signals are dropped if their owner is cleaned up
+first. Subscriptions are removed automatically on cleanup or destruction.
+`Events.SubscribeTo(other.Signal, handler)` also removes the subscription when
+the subscribing object is cleaned up.
+
+The lower-level type-based `Events.Subscribe`, `SubscribeGlobal`, `Emit`,
+`EmitGlobal`, `Queue`, and `QueueGlobal` APIs remain available. They observe the
+payloads delivered to their local endpoint or global bus, including named signal
+emissions, but sending an unnamed event does not emit any named signal or graph
+port. `Context.Events` also supports ownerless global subscriptions; dispose
+those subscriptions yourself.
+
+Built-in events (all in `TypeOEngine.Typedeaf.Core.Engine.Events`):
+
+| Event | Kind | Sent when |
+|---|---|---|
+| `ChildAddedEvent` | local, emitted by the parent | an object whose `IHasParent.Parent` implements `IHasEntities` finished initializing |
+| `ChildRemovedEvent` | local, emitted by the parent | such a child was cleaned up or destroyed (after its own cleanup) |
+| `SceneChangedEvent` | global | `SceneManager.SetScene` switched scenes, after `OnExit`/`OnEnter` |
+| `GameStartedEvent` | global | everything is initialized, right before the game loop starts |
+| `GameExitingEvent` | global | the loop stopped, before the game, services, hardware and modules are cleaned up |
+
+These are exposed as `Scene.ChildAdded` / `ChildRemoved` and
+`Entity.ChildAdded` / `ChildRemoved` through the `IHasEntities` contract,
+`Scene.SceneChanged` (also on `SceneManager`), and `Game.GameStarted` /
+`GameExiting`. Child notifications use the parent as `Sender`, with the child
+available in the payload's `Child` property. Initial child creation precedes generated graph
+subscriptions and is not replayed.
+
+Custom `IHasEntities` implementations must expose both child signals as public
+`[TypeOEvent]` properties so they are bound before initialization and visible in
+the editor.
+
 ## Scene lifecycle
+
+`SceneManager.GetScene<S>()` (or `GetScene(Type)`) only looks up existing scenes,
+using the same type selection as injection. It returns null when none can be
+selected and never creates, initializes, or activates a scene.
 
 `SceneManager.CreateScene` creates and initializes a scene immediately, without
 activating it. Repeated calls return the existing initialized scene. Properties
