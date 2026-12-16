@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.IO;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using TypeD.Code;
@@ -79,6 +75,7 @@ public abstract class EventComponentCode : ComponentTypeCode
             {
                 "TypeOEngine.Typedeaf.Core.Engine.DrawStack" => $"{parentReference}.GetDrawStack({id})",
                 "TypeOEngine.Typedeaf.Core.Entities.EntityData" => $"{parentReference}.GetDataByID<{type}>({id})",
+                "TypeOEngine.Typedeaf.Core.Logic" => $"{parentReference}.Logics.GetLogicByID<{type}>({path})",
                 "TypeOEngine.Typedeaf.Core.Entities.Entity" =>
                     (parent.RootBaseComponent.FullName == "TypeOEngine.Typedeaf.Core.Engine.DrawStack"
                         ? Reference(parentKey.Contains('/') ? parentKey.Substring(0, parentKey.LastIndexOf('/')) : "")
@@ -93,6 +90,11 @@ public abstract class EventComponentCode : ComponentTypeCode
             Writer.AddLine($"var {variable} = {lookup} ?? throw new System.InvalidOperationException({Literal($"Event node '{key}' not found.")});");
             references.Add(key, variable);
             return variable;
+        }
+
+        if(Component.EventGraph.Connections.Count > 0)
+        {
+                Writer.AddLine("//Events");
         }
 
         foreach (var connection in Component.EventGraph.Connections)

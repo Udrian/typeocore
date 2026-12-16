@@ -74,6 +74,7 @@ namespace TypeOEngine.Typedeaf.Core
             public L Create<L>(LogicOption<L> option = null, bool pushToUpdateLoop = true, string id = null) where L : Logic, new()
             {
                 var logic = Context.CreateLogic<L>(Parent, pushToUpdateLoop ? UpdateLoop : null, option, id);
+                logic.LogicManager = this;
                 Logics.Add(logic);
                 return logic;
             }
@@ -85,6 +86,7 @@ namespace TypeOEngine.Typedeaf.Core
             public Logic Create(Type type, string id = null, bool pushToUpdateLoop = true)
             {
                 var logic = Context.CreateLogic(type, Parent, pushToUpdateLoop ? UpdateLoop : null, id);
+                logic.LogicManager = this;
                 Logics.Add(logic);
                 return logic;
             }

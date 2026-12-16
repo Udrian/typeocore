@@ -4,7 +4,7 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
     /// Base class for all events sent through the TypeO event system. Derive from it to define an event and its payload.
     /// </summary>
     /// <remarks>Handlers subscribed to a base event type also receive derived events.</remarks>
-    public abstract class TypeOEvent
+    public class TypeOEvent
     {
         /// <summary>Gets the object that emitted the event, or <see langword="null"/> when emitted directly through the <see cref="EventManager"/>.</summary>
         public TypeOObject Sender { get; internal set; }

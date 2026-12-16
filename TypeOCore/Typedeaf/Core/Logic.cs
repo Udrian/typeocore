@@ -1,7 +1,7 @@
 ﻿using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
-using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Interfaces;
 
 namespace TypeOEngine.Typedeaf.Core
@@ -20,10 +20,30 @@ namespace TypeOEngine.Typedeaf.Core
         public TypeOObject Parent { get; set; }
 
         /// <summary>
+        /// The parents logic manager that owns the logic.
+        /// </summary>
+        public LogicManager LogicManager { get; internal set; }
+
+        /// <summary>
         /// Gets or sets a value indicating whether the operation is paused.
         /// </summary>
         [TypeOProperty]
         public bool Pause { get; set; }
+
+
+        [TypeOEvent]
+        public EventSignal<TypeOEvent> OnActivated { get; private set; }
+
+        [TypeOEventHandler]
+        public void SetActive()
+        {
+            LogicManager.Logics.Where(l => l != this).ToList().ForEach(l => l.Pause = true);
+            if(Pause == false)
+            {
+                Pause = true;
+                OnActivated.Emit(new TypeOEvent { Sender = this });
+            }
+        }
 
         /// <summary>
         /// Updates the state of the object based on the elapsed time.

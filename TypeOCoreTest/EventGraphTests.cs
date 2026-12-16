@@ -153,6 +153,55 @@ public class EventGraphTests
         finally { engine.Context.Exit(); }
     }
 
+    [Fact]
+    public void GeneratedConnectionsResolveLogicChildren()
+    {
+        var owner = Definition("LogicOwner", runtimeBase: typeof(SignalGraphEntity));
+        var logic = new Component
+        {
+            ClassName = nameof(SignalGraphLogic),
+            Namespace = typeof(SignalGraphLogic).Namespace,
+            BaseInheritedComponent = CoreComponent.LogicComponent()
+        };
+        WithID(logic, "logic");
+        owner.Children.Add(logic);
+        var ping = typeof(EventSystemTests.Ping).FullName;
+        owner.EventGraph.Connections.AddRange(new[]
+        {
+            new EventConnection { Source = "logic", Signal = "Pulse", Target = "", Input = "Receive", EventType = ping },
+            new EventConnection { Source = "", Signal = "Pulse", Target = "logic", Input = "Receive", EventType = ping }
+        });
+
+        var (user, generated) = new TestCode(owner).Output();
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+            .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path))
+            .Append(MetadataReference.CreateFromFile(typeof(Entity).Assembly.Location))
+            .Append(MetadataReference.CreateFromFile(typeof(SignalGraphLogic).Assembly.Location));
+        var compilation = CSharpCompilation.Create("LogicGraph" + Guid.NewGuid().ToString("N"),
+            new[] { user, generated }.Select(source => CSharpSyntaxTree.ParseText(source)), references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        var type = Assembly.Load(output.ToArray()).GetType("GraphGame.LogicOwner", true);
+        var engine = (TypeO)TypeO.Create<EventSystemTests.EventGame>("Logic graph codegen");
+        engine.Start();
+        try
+        {
+            var scene = ((EventSystemTests.EventGame)engine.Context.Game).Scene;
+            var parent = scene.Entities.Create<EventSystemTests.Node>("parent");
+            var instance = parent.Entities.Create(type, "owner");
+            var logicInstance = ((Entity)instance).Logics.Get<SignalGraphLogic>().Single();
+
+            logicInstance.Pulse.Emit(new EventSystemTests.Ping());
+            Assert.Equal(1, ((SignalGraphEntity)instance).InputCalls);
+            ((SignalGraphEntity)instance).Pulse.Emit(new EventSystemTests.Ping());
+            Assert.Equal(1, logicInstance.ReceiveCalls);
+        }
+        finally { engine.Context.Exit(); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1442,6 +1491,22 @@ public class SignalGraphData : EntityData
     protected override void Initialize() { }
     [TypeOEventHandler]
     public void Receive() => Calls++;
+}
+
+public class SignalGraphLogic : TypeOEngine.Typedeaf.Core.Logic
+{
+    public int ReceiveCalls { get; private set; }
+
+    protected override void Initialize() { }
+    protected override void Cleanup() { }
+
+    [TypeOEvent]
+    public EventSignal<EventSystemTests.Ping> Pulse { get; private set; }
+
+    [TypeOEventHandler]
+    public void Receive(EventSystemTests.Ping evt) => ReceiveCalls++;
+
+    public override void Update(double dt) { }
 }
 
 public class SignalGraphDrawable : TypeOEngine.Typedeaf.Core.Entities.Drawables.Drawable
