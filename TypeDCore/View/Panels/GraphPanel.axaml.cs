@@ -51,6 +51,7 @@ public partial class GraphPanel : UserControl, IDisposable
     private string _resizeGroupId;
     private Size _resizeStart;
     private Size _groupMinimumSize;
+    private Size _resizeMaximumSize;
     private Point _dragStart;
     private Point _nodeStart;
     private bool _panning;
@@ -203,11 +204,11 @@ public partial class GraphPanel : UserControl, IDisposable
         if (_root.ReadOnly) ValidationMessage.Text = "This component is read only.";
         try { EventGraphModel.Validate(_root, _project); }
         catch (InvalidOperationException exception) { ValidationMessage.Text = exception.Message + " Remove or repair the connection to regenerate code."; }
-        foreach (var group in _root.EventGraph.Groups)
+        foreach (var group in _root.EventGraph.Groups.OrderBy(GroupDepth))
         {
             BuildGroup(group);
-            if (group.Collapsed)
-                foreach (var key in group.Nodes) _collapsedNodes[key] = group.Id;
+            if (CollapsedAncestor(group) is { } collapsed)
+                foreach (var key in group.Nodes) _collapsedNodes[key] = collapsed.Id;
         }
         var nodes = EventGraphModel.Components(_root)
             .Select(pair => new Node(pair.Key, pair.Key.Length == 0 ? pair.Component.Name + " (self)"
@@ -274,6 +275,60 @@ public partial class GraphPanel : UserControl, IDisposable
         Change("Add event group", graph => graph.Groups.Add(new EventGraphGroup { X = x, Y = y }));
     }
 
+    private EventGraphGroup ParentGroup(EventGraphGroup group) =>
+        _root.EventGraph.Groups.FirstOrDefault(candidate => candidate.Id == group.ParentGroupId);
+
+    private int GroupDepth(EventGraphGroup group)
+    {
+        var depth = 0;
+        var visited = new HashSet<string> { group.Id };
+        for (var parent = ParentGroup(group); parent != null && visited.Add(parent.Id); parent = ParentGroup(parent))
+            depth++;
+        return depth;
+    }
+
+    private bool HasCollapsedParent(EventGraphGroup group)
+    {
+        var visited = new HashSet<string> { group.Id };
+        for (var parent = ParentGroup(group); parent != null && visited.Add(parent.Id); parent = ParentGroup(parent))
+            if (parent.Collapsed) return true;
+        return false;
+    }
+
+    private bool IsNodeLayoutLocked(string key) =>
+        _root.EventGraph.Groups.Any(group => group.ContentLocked && group.Nodes.Contains(key));
+
+    private EventGraphGroup CollapsedAncestor(EventGraphGroup group)
+    {
+        EventGraphGroup collapsed = null;
+        var visited = new HashSet<string>();
+        for (var current = group; current != null && visited.Add(current.Id); current = ParentGroup(current))
+            if (current.Collapsed) collapsed = current;
+        return collapsed;
+    }
+
+    private bool IsDescendantOf(EventGraphGroup group, EventGraphGroup ancestor)
+    {
+        var visited = new HashSet<string> { group.Id };
+        for (var parent = ParentGroup(group); parent != null && visited.Add(parent.Id); parent = ParentGroup(parent))
+            if (parent.Id == ancestor.Id) return true;
+        return false;
+    }
+
+    private EventGraphGroup FindContainingGroup(EventGraphGroup moving, Point position, Size size)
+    {
+        return _root.EventGraph.Groups
+            .Where(group => group.Id != moving.Id && !IsDescendantOf(group, moving) &&
+                !group.Collapsed && !HasCollapsedParent(group) &&
+                _groupBoxes.TryGetValue(group.Id, out var groupBox) &&
+                position.X >= Canvas.GetLeft(groupBox) - LayoutEpsilon &&
+                position.Y >= Canvas.GetTop(groupBox) - LayoutEpsilon &&
+                position.X + size.Width <= Canvas.GetLeft(groupBox) + groupBox.Width + LayoutEpsilon &&
+                position.Y + size.Height <= Canvas.GetTop(groupBox) + groupBox.Height + LayoutEpsilon)
+            .OrderBy(GroupDepth)
+            .LastOrDefault();
+    }
+
     private void BuildGroup(EventGraphGroup group)
     {
         var validColor = Color.TryParse(group.Color, out var color);
@@ -331,7 +386,13 @@ public partial class GraphPanel : UserControl, IDisposable
         delete.Click += (_, _) =>
         {
             settings.Flyout.Hide();
-            Change("Delete event group", graph => graph.Groups.RemoveAll(item => item.Id == group.Id));
+            Change("Delete event group", graph =>
+            {
+                var deleted = graph.Groups.Single(item => item.Id == group.Id);
+                foreach (var child in graph.Groups.Where(item => item.ParentGroupId == group.Id))
+                    child.ParentGroupId = deleted.ParentGroupId;
+                graph.Groups.Remove(deleted);
+            });
         };
         var collapse = new Button
         {
@@ -348,17 +409,37 @@ public partial class GraphPanel : UserControl, IDisposable
         Avalonia.Automation.AutomationProperties.SetName(collapse, collapseTip);
         collapse.Click += (_, _) => Change(collapseTip, graph =>
             graph.Groups.Single(item => item.Id == group.Id).Collapsed = !group.Collapsed);
-        var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), Height = GroupHeaderHeight };
+        var lockTip = group.ContentLocked ? "Unlock group contents" : "Lock group contents";
+        var lockButton = new Button
+        {
+            Tag = "Toggle group content lock", IsEnabled = !_root.ReadOnly,
+            Content = new PathIcon
+            {
+                Data = Geometry.Parse(group.ContentLocked
+                    ? "M3,7 H4 V5 A4,4 0 0 1 12,5 V7 H13 V15 H3 Z M6,7 H10 V5 A2,2 0 0 0 6,5 Z"
+                    : "M3,7 H4 V5 A4,4 0 0 1 12,5 H10 A2,2 0 0 0 6,5 V7 H13 V15 H3 Z"),
+                Width = 16, Height = 16
+            },
+            Padding = new Thickness(4, 0), MinWidth = 0, MinHeight = 0
+        };
+        ToolTip.SetTip(lockButton, lockTip);
+        Avalonia.Automation.AutomationProperties.SetName(lockButton, lockTip);
+        lockButton.Click += (_, _) => Change(lockTip, graph =>
+            graph.Groups.Single(item => item.Id == group.Id).ContentLocked = !group.ContentLocked);
+        var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"), Height = GroupHeaderHeight };
         heading.Children.Add(title);
         Grid.SetColumn(collapse, 1);
         heading.Children.Add(collapse);
-        Grid.SetColumn(settings, 2);
+        Grid.SetColumn(lockButton, 2);
+        heading.Children.Add(lockButton);
+        Grid.SetColumn(settings, 3);
         heading.Children.Add(settings);
+        var layoutLocked = ParentGroup(group)?.ContentLocked == true;
         var grip = new Border
         {
             Tag = "Resize group", Width = ResizeGripSize, Height = ResizeGripSize,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-            Background = Brushes.Transparent, IsEnabled = !_root.ReadOnly, IsVisible = !group.Collapsed,
+            Background = Brushes.Transparent, IsEnabled = !_root.ReadOnly && !layoutLocked, IsVisible = !group.Collapsed,
             Cursor = new Cursor(StandardCursorType.BottomRightCorner),
             Child = new PathIcon
             {
@@ -375,12 +456,14 @@ public partial class GraphPanel : UserControl, IDisposable
             Tag = group, Width = Math.Max(MinGroupWidth, group.Width),
             Height = group.Collapsed ? GroupHeaderHeight + 2 : Math.Max(MinGroupHeight, group.Height),
             MinWidth = MinGroupWidth, MinHeight = group.Collapsed ? GroupHeaderHeight + 2 : MinGroupHeight, UseLayoutRounding = false,
+            IsVisible = !HasCollapsedParent(group),
+            ZIndex = _groupBoxes.Count,
             Background = new SolidColorBrush(color), BorderBrush = Brushes.SlateGray,
             BorderThickness = new Thickness(1), Child = content
         };
         title.PointerPressed += (_, e) =>
         {
-            if (_root.ReadOnly || _panning || !e.GetCurrentPoint(GraphCanvas).Properties.IsLeftButtonPressed) return;
+            if (_root.ReadOnly || layoutLocked || _panning || !e.GetCurrentPoint(GraphCanvas).Properties.IsLeftButtonPressed) return;
             _dragGroupId = group.Id;
             _dragStart = e.GetPosition(GraphCanvas);
             _nodeStart = new Point(Canvas.GetLeft(box), Canvas.GetTop(box));
@@ -389,11 +472,12 @@ public partial class GraphPanel : UserControl, IDisposable
         };
         grip.PointerPressed += (_, e) =>
         {
-            if (_root.ReadOnly || _panning || !e.GetCurrentPoint(GraphCanvas).Properties.IsLeftButtonPressed) return;
+            if (_root.ReadOnly || layoutLocked || _panning || !e.GetCurrentPoint(GraphCanvas).Properties.IsLeftButtonPressed) return;
             _resizeGroupId = group.Id;
             _dragStart = e.GetPosition(GraphCanvas);
             _resizeStart = new Size(box.Width, box.Height);
             _groupMinimumSize = GroupMinimumSize(group, box);
+            _resizeMaximumSize = MaximumSizeWithinGroups(box, new[] { ParentGroup(group) });
             e.Pointer.Capture(GraphViewport);
             e.Handled = true;
         };
@@ -409,6 +493,12 @@ public partial class GraphPanel : UserControl, IDisposable
         var top = Canvas.GetTop(groupBox);
         var width = MinGroupWidth;
         var height = MinGroupHeight;
+        foreach (var childGroup in _root.EventGraph.Groups.Where(item => item.ParentGroupId == group.Id))
+        {
+            if (!_groupBoxes.TryGetValue(childGroup.Id, out var childBox)) continue;
+            width = Math.Max(width, Canvas.GetLeft(childBox) + childBox.Width - left);
+            height = Math.Max(height, Canvas.GetTop(childBox) + childBox.Height - top);
+        }
         foreach (var key in group.Nodes)
         {
             if (!_boxes.TryGetValue(key, out var node)) continue;
@@ -423,9 +513,34 @@ public partial class GraphPanel : UserControl, IDisposable
         return new Size(Math.Min(groupBox.Width, width), Math.Min(groupBox.Height, height));
     }
 
+    private Size MaximumSizeWithinGroups(Border box, IEnumerable<EventGraphGroup> groups)
+    {
+        var width = double.PositiveInfinity;
+        var height = double.PositiveInfinity;
+        var x = Canvas.GetLeft(box);
+        var y = Canvas.GetTop(box);
+        var visited = new HashSet<string>();
+        foreach (var group in groups)
+        {
+            for (var current = group; current != null && visited.Add(current.Id); current = ParentGroup(current))
+            {
+                if (!_groupBoxes.TryGetValue(current.Id, out var groupBox)) continue;
+                var left = Canvas.GetLeft(groupBox);
+                var top = Canvas.GetTop(groupBox);
+                var maxWidth = x < left - LayoutEpsilon ? box.Width : left + groupBox.Width - x;
+                var maxHeight = y < top - LayoutEpsilon ? box.Height : top + groupBox.Height - y;
+                // Preserve existing oversized items without letting them grow further.
+                width = Math.Min(width, Math.Max(box.Width, maxWidth));
+                height = Math.Min(height, Math.Max(box.Height, maxHeight));
+            }
+        }
+        return new Size(width, height);
+    }
+
     private void BuildNode(Node node, List<EventSignalDefinition> events, List<EventInputDefinition> inputs, Point position)
     {
         var stored = _root.EventGraph.GetNode(node.Key);
+        var layoutLocked = IsNodeLayoutLocked(node.Key);
         var handlers = HandlerConnections(node.Key);
         var width = Math.Max(MinNodeWidth, stored?.Width ?? NodeWidth);
         var minimumHeight = 66 + 28 * Math.Max(events.Count, inputs.Count + handlers.Count) + ResizeGripSize;
@@ -480,7 +595,7 @@ public partial class GraphPanel : UserControl, IDisposable
             ? node.Label + ": No exposed signals are available in this component's context." : node.Label);
         header.PointerPressed += (_, e) =>
         {
-            if (_root.ReadOnly || _panning || !e.GetCurrentPoint(GraphCanvas).Properties.IsLeftButtonPressed) return;
+            if (_root.ReadOnly || layoutLocked || _panning || !e.GetCurrentPoint(GraphCanvas).Properties.IsLeftButtonPressed) return;
             _dragKey = node.Key;
             _dragStart = e.GetPosition(GraphCanvas);
             _nodeStart = new Point(Canvas.GetLeft(_boxes[node.Key]), Canvas.GetTop(_boxes[node.Key]));
@@ -592,7 +707,7 @@ public partial class GraphPanel : UserControl, IDisposable
         content.Children.Add(body);
         var grip = new Border
         {
-            IsEnabled = !_root.ReadOnly,
+            IsEnabled = !_root.ReadOnly && !layoutLocked,
             Tag = "Resize node", Width = ResizeGripSize, Height = ResizeGripSize,
             HorizontalAlignment = HorizontalAlignment.Right, Background = Brushes.Transparent,
             Cursor = new Cursor(StandardCursorType.BottomRightCorner),
@@ -609,16 +724,18 @@ public partial class GraphPanel : UserControl, IDisposable
         {
             Tag = node.Key, Width = width, Height = height, MinWidth = MinNodeWidth, MinHeight = minimumHeight,
             IsVisible = !_collapsedNodes.ContainsKey(node.Key),
+            ZIndex = _groupBoxes.Count + 1,
             UseLayoutRounding = false, // Keep fractional world-space sizes aligned with connector endpoints.
             Background = new SolidColorBrush(Color.Parse("#252A32")),
             BorderBrush = Brushes.SlateGray, BorderThickness = new Thickness(1), Child = content
         };
         grip.PointerPressed += (_, e) =>
         {
-            if (_panning || !e.GetCurrentPoint(GraphCanvas).Properties.IsLeftButtonPressed) return;
+            if (_root.ReadOnly || layoutLocked || _panning || !e.GetCurrentPoint(GraphCanvas).Properties.IsLeftButtonPressed) return;
             _resizeKey = node.Key;
             _dragStart = e.GetPosition(GraphCanvas);
             _resizeStart = new Size(box.Width, box.Height);
+            _resizeMaximumSize = MaximumSizeWithinGroups(box, _root.EventGraph.Groups.Where(group => group.Nodes.Contains(node.Key)));
             e.Pointer.Capture(GraphViewport);
             e.Handled = true;
         };
@@ -822,8 +939,8 @@ public partial class GraphPanel : UserControl, IDisposable
         if (_resizeGroupId != null && _groupBoxes.TryGetValue(_resizeGroupId, out var resizingGroup))
         {
             var delta = point - _dragStart;
-            resizingGroup.Width = Math.Max(_groupMinimumSize.Width, _resizeStart.Width + delta.X);
-            resizingGroup.Height = Math.Max(_groupMinimumSize.Height, _resizeStart.Height + delta.Y);
+            resizingGroup.Width = Math.Min(_resizeMaximumSize.Width, Math.Max(_groupMinimumSize.Width, _resizeStart.Width + delta.X));
+            resizingGroup.Height = Math.Min(_resizeMaximumSize.Height, Math.Max(_groupMinimumSize.Height, _resizeStart.Height + delta.Y));
         }
         else if (_dragGroupId != null && _groupBoxes.TryGetValue(_dragGroupId, out var groupBox))
         {
@@ -832,17 +949,16 @@ public partial class GraphPanel : UserControl, IDisposable
             Canvas.SetLeft(groupBox, position.X);
             Canvas.SetTop(groupBox, position.Y);
             var group = _root.EventGraph.Groups.Single(item => item.Id == _dragGroupId);
-            foreach (var key in group.Nodes.Distinct())
-                if (_boxes.ContainsKey(key)) MoveNode(key, shift);
+            MoveGroupContents(group, shift);
             DrawEdges();
         }
         else if (_resizeKey != null && _boxes.TryGetValue(_resizeKey, out var resizingBox))
         {
             var delta = point - _dragStart;
-            var width = Math.Max(resizingBox.MinWidth, _resizeStart.Width + delta.X);
+            var width = Math.Min(_resizeMaximumSize.Width, Math.Max(resizingBox.MinWidth, _resizeStart.Width + delta.X));
             var shift = new Vector(width - resizingBox.Width, 0);
             resizingBox.Width = width;
-            resizingBox.Height = Math.Max(resizingBox.MinHeight, _resizeStart.Height + delta.Y);
+            resizingBox.Height = Math.Min(_resizeMaximumSize.Height, Math.Max(resizingBox.MinHeight, _resizeStart.Height + delta.Y));
             foreach (var key in _outputs.Keys.Where(key => key.Key == _resizeKey).ToList()) _outputs[key] += shift;
             DrawEdges();
         }
@@ -907,26 +1023,13 @@ public partial class GraphPanel : UserControl, IDisposable
             var box = _groupBoxes[dragGroupId];
             var position = new Point(Canvas.GetLeft(box), Canvas.GetTop(box));
             var shift = position - _nodeStart;
-            if (shift != default(Vector))
+            var group = _root.EventGraph.Groups.Single(item => item.Id == dragGroupId);
+            var parent = FindContainingGroup(group, position, new Size(box.Width, box.Height));
+            if (shift != default(Vector) || group.ParentGroupId != parent?.Id)
                 Change("Move event group", graph =>
                 {
-                    var group = graph.Groups.Single(item => item.Id == dragGroupId);
-                    group.X = position.X;
-                    group.Y = position.Y;
-                    foreach (var key in group.Nodes.Distinct())
-                    {
-                        if (_boxes.TryGetValue(key, out var nodeBox))
-                        {
-                            var node = EnsureNode(graph, key);
-                            node.X = Canvas.GetLeft(nodeBox);
-                            node.Y = Canvas.GetTop(nodeBox);
-                        }
-                        else if (graph.GetNode(key) is { } node && node.X.HasValue && node.Y.HasValue)
-                        {
-                            node.X += shift.X;
-                            node.Y += shift.Y;
-                        }
-                    }
+                    SaveGroupPositions(graph, dragGroupId, shift, new HashSet<string>());
+                    graph.Groups.Single(item => item.Id == dragGroupId).ParentGroupId = parent?.Id;
                 });
         }
         else if (resizeKey != null)
@@ -948,11 +1051,13 @@ public partial class GraphPanel : UserControl, IDisposable
             var position = new Point(Canvas.GetLeft(box), Canvas.GetTop(box));
             if (position != _nodeStart)
             {
-                var target = _root.EventGraph.Groups.LastOrDefault(group => !group.Collapsed && _groupBoxes.TryGetValue(group.Id, out var groupBox) &&
+                var target = _root.EventGraph.Groups.Where(group => !group.Collapsed && !HasCollapsedParent(group) &&
+                    _groupBoxes.TryGetValue(group.Id, out var groupBox) &&
                     position.X >= Canvas.GetLeft(groupBox) - LayoutEpsilon &&
                     position.Y >= Canvas.GetTop(groupBox) - LayoutEpsilon &&
                     position.X + box.Width <= Canvas.GetLeft(groupBox) + groupBox.Width + LayoutEpsilon &&
-                    position.Y + box.Height <= Canvas.GetTop(groupBox) + groupBox.Height + LayoutEpsilon);
+                    position.Y + box.Height <= Canvas.GetTop(groupBox) + groupBox.Height + LayoutEpsilon)
+                    .OrderBy(GroupDepth).LastOrDefault();
                 Change("Move event node", graph =>
                 {
                     var node = EnsureNode(graph, key);
@@ -974,6 +1079,61 @@ public partial class GraphPanel : UserControl, IDisposable
             if (target.Key != null) Connect(pending.Source, pending.Event, target.Key, target.Input);
             else DrawEdges();
         }
+    }
+
+    private void MoveGroupContents(EventGraphGroup group, Vector shift)
+    {
+        var visited = new HashSet<string> { group.Id };
+        foreach (var key in group.Nodes.Distinct())
+            if (_boxes.ContainsKey(key)) MoveNode(key, shift);
+        foreach (var child in _root.EventGraph.Groups.Where(item => item.ParentGroupId == group.Id))
+            MoveGroupVisuals(child, shift, visited);
+    }
+
+    private void MoveGroupVisuals(EventGraphGroup group, Vector shift, HashSet<string> visited)
+    {
+        if (!visited.Add(group.Id)) return;
+        if (_groupBoxes.TryGetValue(group.Id, out var box))
+        {
+            Canvas.SetLeft(box, Canvas.GetLeft(box) + shift.X);
+            Canvas.SetTop(box, Canvas.GetTop(box) + shift.Y);
+        }
+        foreach (var key in group.Nodes.Distinct())
+            if (_boxes.ContainsKey(key)) MoveNode(key, shift);
+        foreach (var child in _root.EventGraph.Groups.Where(item => item.ParentGroupId == group.Id))
+            MoveGroupVisuals(child, shift, visited);
+    }
+
+    private void SaveGroupPositions(EventGraph graph, string groupId, Vector shift, HashSet<string> visited)
+    {
+        if (!visited.Add(groupId)) return;
+        var group = graph.Groups.Single(item => item.Id == groupId);
+        if (_groupBoxes.TryGetValue(groupId, out var groupBox))
+        {
+            group.X = Canvas.GetLeft(groupBox);
+            group.Y = Canvas.GetTop(groupBox);
+        }
+        else
+        {
+            group.X += shift.X;
+            group.Y += shift.Y;
+        }
+        foreach (var key in group.Nodes.Distinct())
+        {
+            if (_boxes.TryGetValue(key, out var nodeBox))
+            {
+                var node = EnsureNode(graph, key);
+                node.X = Canvas.GetLeft(nodeBox);
+                node.Y = Canvas.GetTop(nodeBox);
+            }
+            else if (graph.GetNode(key) is { X: not null, Y: not null } node)
+            {
+                node.X += shift.X;
+                node.Y += shift.Y;
+            }
+        }
+        foreach (var child in graph.Groups.Where(item => item.ParentGroupId == groupId))
+            SaveGroupPositions(graph, child.Id, shift, visited);
     }
 
     private void DrawEdges(Point? preview = null)
@@ -1038,7 +1198,11 @@ public partial class GraphPanel : UserControl, IDisposable
             context.CubicBezierTo(start + new Vector(offset, 0), end - new Vector(offset, 0), end);
             context.EndFigure(false);
         }
-        var line = new Path { Data = curve, Stroke = Brushes.LightSkyBlue, StrokeThickness = 2, IsHitTestVisible = false };
+        var line = new Path
+        {
+            Data = curve, Stroke = Brushes.LightSkyBlue, StrokeThickness = 2,
+            IsHitTestVisible = false, ZIndex = _groupBoxes.Count
+        };
         _lines.Add(line);
         GraphCanvas.Children.Insert(_groupBoxes.Count, line);
     }

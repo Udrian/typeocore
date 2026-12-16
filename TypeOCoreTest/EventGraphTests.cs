@@ -294,7 +294,27 @@ public class EventGraphTests
     public Task CollapsedGroupsPreserveNodesAndExternalConnections(bool zoom)
         => RunCanvasConnections(zoom, false, true, true);
 
-    private async Task RunCanvasConnections(bool navigateCamera, bool handlerRowsOnly, bool groupsOnly = false, bool collapseOnly = false)
+    [Fact]
+    public Task EventGroupsCanBeNestedAndMoveAsAUnit()
+        => RunCanvasConnections(false, false, true, false, true);
+
+    [Fact]
+    public Task GroupContentLockBlocksLayoutButAllowsConnectionsAndGroupMovement()
+        => RunCanvasConnections(false, false, true, lockOnly: true);
+
+    [Fact]
+    public Task NestedGroupNodeResizeRespectsAllAncestorBounds()
+        => RunCanvasConnections(false, false, true, nestedResizeOnly: true);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task NestedGroupResizeRespectsParentBounds(bool zoom)
+        => RunCanvasConnections(zoom, false, true, groupResizeOnly: true);
+
+    private async Task RunCanvasConnections(bool navigateCamera, bool handlerRowsOnly, bool groupsOnly = false,
+        bool collapseOnly = false, bool nestedGroupsOnly = false, bool lockOnly = false, bool nestedResizeOnly = false,
+        bool groupResizeOnly = false)
     {
         await AvaloniaTestSession.Run(() =>
         {
@@ -580,6 +600,270 @@ public class EventGraphTests
                     Button Settings() => GroupBox().GetVisualDescendants().OfType<Button>()
                         .Single(button => Equals(button.Tag, "Group settings"));
                     window.UpdateLayout();
+                    if (groupResizeOnly)
+                    {
+                        add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                        var innerId = root.EventGraph.Groups.Single(item => item.Id != groupId).Id;
+                        EventGraphGroup Inner() => root.EventGraph.Groups.Single(item => item.Id == innerId);
+                        Border InnerBox() => canvas.Children.OfType<Border>()
+                            .Single(border => border.Tag is EventGraphGroup item && item.Id == innerId);
+                        void ResizeInner(Vector delta)
+                        {
+                            window.UpdateLayout();
+                            var grip = InnerBox().GetVisualDescendants().OfType<Border>()
+                                .Single(border => Equals(border.Tag, "Resize group"));
+                            var point = grip.TranslatePoint(new Point(8, 8), window).Value;
+                            Drag(point, point + delta * canvas.RenderTransform.Value.M11);
+                        }
+                        Group().X = 300;
+                        Group().Y = 200;
+                        Group().Width = 500;
+                        Group().Height = 450;
+                        Inner().X = 330;
+                        Inner().Y = 250;
+                        Inner().Width = 300;
+                        Inner().Height = 200;
+                        Inner().ParentGroupId = groupId;
+                        hooks.Shoot(new PropertyChangedHook { Component = root, Property = new Property { Name = "Name" } });
+                        window.UpdateLayout();
+                        if (navigateCamera)
+                        {
+                            var anchor = viewport.TranslatePoint(new Point(400, 200), window).Value;
+                            window.MouseWheel(anchor, new Vector(0, -2), RawInputModifiers.None);
+                            window.UpdateLayout();
+                        }
+                        ResizeInner(new Vector(250, 250));
+                        Assert.Equal(470, Inner().Width, 6);
+                        Assert.Equal(400, Inner().Height, 6);
+                        Assert.True(history.Undo());
+                        Assert.Equal(300, Inner().Width, 6);
+                        Assert.Equal(200, Inner().Height, 6);
+                        Assert.True(history.Redo());
+                        Assert.Equal(470, Inner().Width, 6);
+                        Assert.Equal(400, Inner().Height, 6);
+
+                        Inner().Width = 500;
+                        Inner().Height = 420;
+                        hooks.Shoot(new PropertyChangedHook { Component = root, Property = new Property { Name = "Name" } });
+                        window.UpdateLayout();
+                        ResizeInner(new Vector(40, 40));
+                        Assert.Equal(500, Inner().Width, 6);
+                        Assert.Equal(420, Inner().Height, 6);
+                        ResizeInner(new Vector(-80, -70));
+                        Assert.Equal(420, Inner().Width, 6);
+                        Assert.Equal(350, Inner().Height, 6);
+                        ResizeInner(new Vector(100, 100));
+                        Assert.Equal(470, Inner().Width, 6);
+                        Assert.Equal(400, Inner().Height, 6);
+                        return;
+                    }
+                    if (nestedResizeOnly)
+                    {
+                        add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                        var innerId = root.EventGraph.Groups.Single(item => item.Id != groupId).Id;
+                        var inner = root.EventGraph.Groups.Single(item => item.Id == innerId);
+                        Group().X = 280;
+                        Group().Y = 180;
+                        Group().Width = 400;
+                        Group().Height = 340;
+                        inner.X = 300;
+                        inner.Y = 220;
+                        inner.Width = 430;
+                        inner.Height = 380;
+                        inner.ParentGroupId = groupId;
+                        inner.Nodes.Add("child");
+                        root.EventGraph.GetNode("child").X = 320;
+                        root.EventGraph.GetNode("child").Y = 260;
+                        hooks.Shoot(new PropertyChangedHook { Component = root, Property = new Property { Name = "Name" } });
+                        window.UpdateLayout();
+                        var initialSize = new Size(Box("child").Width, Box("child").Height);
+                        Resize("child", new Vector(300, 200));
+                        Assert.Equal(360, Box("child").Width, 6);
+                        Assert.Equal(260, Box("child").Height, 6);
+                        Assert.True(history.Undo());
+                        Assert.Equal(initialSize, new Size(Box("child").Width, Box("child").Height));
+                        Assert.True(history.Redo());
+                        Assert.Equal(360, Box("child").Width, 6);
+                        Assert.Equal(260, Box("child").Height, 6);
+
+                        root.EventGraph.GetNode("child").Width = 390;
+                        root.EventGraph.GetNode("child").Height = 290;
+                        hooks.Shoot(new PropertyChangedHook { Component = root, Property = new Property { Name = "Name" } });
+                        window.UpdateLayout();
+                        Resize("child", new Vector(40, 40));
+                        Assert.Equal(390, Box("child").Width, 6);
+                        Assert.Equal(290, Box("child").Height, 6);
+                        Resize("child", new Vector(-50, -40));
+                        Assert.Equal(340, Box("child").Width, 6);
+                        Assert.Equal(250, Box("child").Height, 6);
+                        Resize("child", new Vector(100, 100));
+                        Assert.Equal(360, Box("child").Width, 6);
+                        Assert.Equal(260, Box("child").Height, 6);
+                        return;
+                    }
+                    if (lockOnly)
+                    {
+                        add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                        var nestedId = root.EventGraph.Groups.Single(group => group.Id != groupId).Id;
+                        EventGraphGroup Nested() => root.EventGraph.Groups.Single(group => group.Id == nestedId);
+                        Border NestedBox() => canvas.Children.OfType<Border>()
+                            .Single(border => border.Tag is EventGraphGroup group && group.Id == nestedId);
+                        Button Lock() => GroupBox().GetVisualDescendants().OfType<Button>()
+                            .Single(button => Equals(button.Tag, "Toggle group content lock"));
+                        Group().X = 300;
+                        Group().Y = 200;
+                        Group().Width = 500;
+                        Group().Height = 450;
+                        Nested().X = 330;
+                        Nested().Y = 250;
+                        Nested().Width = 350;
+                        Nested().Height = 350;
+                        Nested().ParentGroupId = groupId;
+                        Nested().Nodes.Add("child");
+                        Group().Nodes.Add("");
+                        root.EventGraph.GetNode("child").X = 350;
+                        root.EventGraph.GetNode("child").Y = 300;
+                        hooks.Shoot(new PropertyChangedHook { Component = root, Property = new Property { Name = "Name" } });
+                        window.UpdateLayout();
+
+                        Assert.Equal("Lock group contents", ToolTip.GetTip(Lock()));
+                        Lock().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                        Assert.True(Group().ContentLocked);
+                        Assert.Equal("Unlock group contents", ToolTip.GetTip(Lock()));
+                        Assert.True(history.Undo());
+                        Assert.False(Group().ContentLocked);
+                        Assert.True(history.Redo());
+                        Assert.True(Group().ContentLocked);
+                        window.UpdateLayout();
+
+                        var directNodePosition = new Point(Canvas.GetLeft(Box("")), Canvas.GetTop(Box("")));
+                        Drag(WindowPoint(directNodePosition + new Vector(20, 15)),
+                            WindowPoint(directNodePosition + new Vector(40, 25)));
+                        Assert.Equal(directNodePosition, new Point(Canvas.GetLeft(Box("")), Canvas.GetTop(Box(""))));
+                        Assert.False(Box("").GetVisualDescendants().OfType<Border>()
+                            .Single(border => Equals(border.Tag, "Resize node")).IsEnabled);
+                        var childPositionBeforeMove = new Point(Canvas.GetLeft(Box("child")), Canvas.GetTop(Box("child")));
+                        Drag(WindowPoint(childPositionBeforeMove + new Vector(20, 15)),
+                            WindowPoint(childPositionBeforeMove + new Vector(40, 25)));
+                        var lockedNodePosition = new Point(Canvas.GetLeft(Box("child")), Canvas.GetTop(Box("child")));
+                        Assert.Equal(childPositionBeforeMove + new Vector(20, 10), lockedNodePosition);
+                        Assert.Contains("child", Nested().Nodes);
+                        Assert.True(Box("child").GetVisualDescendants().OfType<Border>()
+                            .Single(border => Equals(border.Tag, "Resize node")).IsEnabled);
+                        var sizeBeforeChildResize = new Size(Box("child").Width, Box("child").Height);
+                        Resize("child", new Vector(10, 10));
+                        Assert.Equal(sizeBeforeChildResize.Width + 10, Box("child").Width, 6);
+                        Assert.Equal(sizeBeforeChildResize.Height + 10, Box("child").Height, 6);
+                        var nestedTitle = NestedBox().GetVisualDescendants().OfType<Border>()
+                            .Single(border => Equals(border.Tag, "Move group"));
+                        var nestedTitlePoint = nestedTitle.TranslatePoint(new Point(10, 10), window).Value;
+                        var nestedPosition = new Point(Nested().X, Nested().Y);
+                        Drag(nestedTitlePoint, nestedTitlePoint + new Vector(40, 20));
+                        Assert.Equal(nestedPosition, new Point(Nested().X, Nested().Y));
+                        Assert.False(NestedBox().GetVisualDescendants().OfType<Border>()
+                            .Single(border => Equals(border.Tag, "Resize group")).IsEnabled);
+                        Assert.True(GroupBox().GetVisualDescendants().OfType<Border>()
+                            .Single(border => Equals(border.Tag, "Resize group")).IsEnabled);
+
+                        var outputPort = Box("child").GetVisualDescendants().OfType<TextBlock>()
+                            .Single(item => Equals(item.Tag, "Pulse"));
+                        var inputPort = Box("").GetVisualDescendants().OfType<TextBlock>()
+                            .Single(item => item.Text == "> New Handle");
+                        Drag(outputPort.TranslatePoint(new Point(outputPort.Bounds.Width - 6, 14), window).Value,
+                            inputPort.TranslatePoint(new Point(12, 14), window).Value);
+                        Assert.Equal(2, root.EventGraph.Connections.Count);
+
+                        var parentTitle = GroupBox().GetVisualDescendants().OfType<Border>()
+                            .Single(border => Equals(border.Tag, "Move group"));
+                        var parentTitlePoint = parentTitle.TranslatePoint(new Point(10, 10), window).Value;
+                        Drag(parentTitlePoint, parentTitlePoint + new Vector(50, 30));
+                        Assert.Equal(nestedPosition + new Vector(50, 30), new Point(Nested().X, Nested().Y));
+                        Assert.Equal(lockedNodePosition + new Vector(50, 30),
+                            new Point(Canvas.GetLeft(Box("child")), Canvas.GetTop(Box("child"))));
+                        Assert.True(Group().ContentLocked);
+
+                        Lock().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                        Assert.False(Group().ContentLocked);
+                        window.UpdateLayout();
+                        Assert.True(Box("child").GetVisualDescendants().OfType<Border>()
+                            .Single(border => Equals(border.Tag, "Resize node")).IsEnabled);
+                        Assert.True(NestedBox().GetVisualDescendants().OfType<Border>()
+                            .Single(border => Equals(border.Tag, "Resize group")).IsEnabled);
+                        var movedNode = new Point(Canvas.GetLeft(Box("child")), Canvas.GetTop(Box("child")));
+                        Drag(WindowPoint(movedNode + new Vector(20, 15)), WindowPoint(movedNode + new Vector(40, 25)));
+                        Assert.Equal(movedNode + new Vector(20, 10),
+                            new Point(Canvas.GetLeft(Box("child")), Canvas.GetTop(Box("child"))));
+                        Assert.Contains("child", Nested().Nodes);
+                        var nestedLock = NestedBox().GetVisualDescendants().OfType<Button>()
+                            .Single(button => Equals(button.Tag, "Toggle group content lock"));
+                        nestedLock.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                        Assert.True(Nested().ContentLocked);
+                        Lock().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                        Lock().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                        Assert.False(Group().ContentLocked);
+                        Assert.True(Nested().ContentLocked);
+                        Assert.False(Box("child").GetVisualDescendants().OfType<Border>()
+                            .Single(border => Equals(border.Tag, "Resize node")).IsEnabled);
+                        Assert.True(NestedBox().GetVisualDescendants().OfType<Border>()
+                            .Single(border => Equals(border.Tag, "Resize group")).IsEnabled);
+                        return;
+                    }
+                    if (nestedGroupsOnly)
+                    {
+                        add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                        window.UpdateLayout();
+                        var nestedId = root.EventGraph.Groups.Single(group => group.Id != groupId).Id;
+                        EventGraphGroup Nested() => root.EventGraph.Groups.Single(group => group.Id == nestedId);
+                        Border NestedGroupBox() => canvas.Children.OfType<Border>()
+                            .Single(border => border.Tag is EventGraphGroup group && group.Id == nestedId);
+                        var nestedGroupZoom = canvas.RenderTransform.Value.M11;
+                        var nestedResizeGrip = NestedGroupBox().GetVisualDescendants().OfType<Border>()
+                            .Single(border => Equals(border.Tag, "Resize group"));
+                        var nestedResizePoint = nestedResizeGrip.TranslatePoint(new Point(8, 8), window).Value;
+                        Drag(nestedResizePoint, nestedResizePoint + new Vector(-300 * nestedGroupZoom, -250 * nestedGroupZoom));
+                        Assert.Equal(160, Nested().Width);
+                        Assert.Equal(90, Nested().Height);
+                        Nested().X = Group().X + 100;
+                        Nested().Y = Group().Y + 40;
+                        hooks.Shoot(new PropertyChangedHook { Component = root, Property = new Property { Name = "Name" } });
+                        window.UpdateLayout();
+                        var nestedTitle = NestedGroupBox().GetVisualDescendants().OfType<Border>()
+                            .Single(border => Equals(border.Tag, "Move group"));
+                        var nestedTitlePoint = nestedTitle.TranslatePoint(new Point(10, 10), window).Value;
+                        var initialNestedPosition = new Point(Nested().X, Nested().Y);
+                        Drag(nestedTitlePoint, nestedTitlePoint + new Vector(20 * nestedGroupZoom, 40 * nestedGroupZoom));
+                        Assert.Equal(initialNestedPosition.X + 20, Nested().X, 6);
+                        Assert.Equal(initialNestedPosition.Y + 40, Nested().Y, 6);
+                        Assert.Equal(groupId, Nested().ParentGroupId);
+                        var nestedPosition = new Point(Nested().X, Nested().Y);
+
+                        var parentTitle = GroupBox().GetVisualDescendants().OfType<Border>()
+                            .Single(border => Equals(border.Tag, "Move group"));
+                        var parentTitlePoint = parentTitle.TranslatePoint(new Point(parentTitle.Bounds.Width - 40, 10), window).Value;
+                        var parentPosition = new Point(Group().X, Group().Y);
+                        Drag(parentTitlePoint, parentTitlePoint + new Vector(50 * nestedGroupZoom, 30 * nestedGroupZoom));
+                        Assert.Equal(parentPosition.X + 50, Group().X, 6);
+                        Assert.Equal(parentPosition.Y + 30, Group().Y, 6);
+                        Assert.Equal(nestedPosition.X + 50, Nested().X, 6);
+                        Assert.Equal(nestedPosition.Y + 30, Nested().Y, 6);
+                        Assert.True(history.Undo());
+                        Assert.Equal(nestedPosition, new Point(Nested().X, Nested().Y));
+                        Assert.True(history.Redo());
+                        Assert.Equal(nestedPosition.X + 50, Nested().X, 6);
+                        Assert.Equal(nestedPosition.Y + 30, Nested().Y, 6);
+
+                        var toggle = GroupBox().GetVisualDescendants().OfType<Button>()
+                            .Single(button => Equals(button.Tag, "Toggle group"));
+                        toggle.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                        window.UpdateLayout();
+                        Assert.False(NestedGroupBox().IsVisible);
+                        toggle = GroupBox().GetVisualDescendants().OfType<Button>()
+                            .Single(button => Equals(button.Tag, "Toggle group"));
+                        toggle.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                        window.UpdateLayout();
+                        Assert.True(NestedGroupBox().IsVisible);
+                        return;
+                    }
                     if (navigateCamera)
                     {
                         var anchor = viewport.TranslatePoint(new Point(400, 200), window).Value;
@@ -640,12 +924,16 @@ public class EventGraphTests
                                     .Single(item => Equals(item.Tag, "Move group"));
                                 var toggle = box.GetVisualDescendants().OfType<Button>()
                                     .Single(item => Equals(item.Tag, "Toggle group"));
+                                var lockButton = box.GetVisualDescendants().OfType<Button>()
+                                    .Single(item => Equals(item.Tag, "Toggle group content lock"));
                                 var titleX = title.TranslatePoint(new Point(), box).Value.X;
                                 var toggleX = toggle.TranslatePoint(new Point(), box).Value.X;
+                                var lockX = lockButton.TranslatePoint(new Point(), box).Value.X;
                                 var settingsX = Settings().TranslatePoint(new Point(), box).Value.X;
                                 Assert.True(title.Bounds.Width > 0);
                                 Assert.Equal(titleX + title.Bounds.Width, toggleX, 4);
-                                Assert.Equal(toggleX + toggle.Bounds.Width, settingsX, 4);
+                                Assert.Equal(toggleX + toggle.Bounds.Width, lockX, 4);
+                                Assert.Equal(lockX + lockButton.Bounds.Width, settingsX, 4);
                             }
                             AssertHeadingPlacement();
                             var button = GroupBox().GetVisualDescendants().OfType<Button>()
@@ -741,6 +1029,18 @@ public class EventGraphTests
                         Assert.Equal(4, canvas.Children.OfType<Avalonia.Controls.Shapes.Path>().Count());
                         return;
                     }
+                    var nodeSizeBeforeGroupResize = new Size(Box("child").Width, Box("child").Height);
+                    Resize("child", new Vector(300 * groupZoom, 300 * groupZoom));
+                    Assert.Equal(Group().X + Group().Width - Canvas.GetLeft(Box("child")), Box("child").Width, 6);
+                    Assert.Equal(Group().Y + Group().Height - Canvas.GetTop(Box("child")), Box("child").Height, 6);
+                    Assert.Equal(Box("child").Width, root.EventGraph.GetNode("child").Width);
+                    Assert.Equal(Box("child").Height, root.EventGraph.GetNode("child").Height);
+                    Assert.True(history.Undo());
+                    Assert.Equal(nodeSizeBeforeGroupResize, new Size(Box("child").Width, Box("child").Height));
+                    Assert.True(history.Redo());
+                    Assert.Equal(Group().X + Group().Width - Canvas.GetLeft(Box("child")), Box("child").Width, 6);
+                    Assert.True(history.Undo());
+                    window.UpdateLayout();
                     var initialEdgeBounds = Assert.Single(canvas.Children.OfType<Avalonia.Controls.Shapes.Path>()).Data.Bounds;
                     window.UpdateLayout();
                     var title = GroupBox().GetVisualDescendants().OfType<Border>().Single(border => Equals(border.Tag, "Move group"));
