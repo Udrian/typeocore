@@ -24,7 +24,7 @@ namespace TypeDCore.View.Panels;
 /// <summary>Edits a component's event connections as a graph.</summary>
 public partial class GraphPanel : UserControl, IDisposable
 {
-    private sealed record Node(string Key, string Label, Component Component);
+    private sealed record Node(string Key, string Label, Component Component, EventRepeaterKind? Repeater = null);
     private sealed class ContextMenuModel(Project project) : ViewModelBase
     {
         public Project LoadedProject => project;
@@ -43,6 +43,7 @@ public partial class GraphPanel : UserControl, IDisposable
     private readonly List<EventConnection> _inheritedConnections = new();
     private readonly List<Path> _lines = new();
     private readonly List<Border> _hiddenMarkers = new();
+    private readonly List<StackPanel> _toolbars = new();
     private readonly ViewerCamera _camera = new();
     private Component _root;
     private ContextMenu _componentMenu;
@@ -71,6 +72,7 @@ public partial class GraphPanel : UserControl, IDisposable
     private const double LayoutEpsilon = 0.000001;
     private readonly IBrush OpenedNodeColor = new SolidColorBrush(Color.Parse("#245B86"));
     private readonly IBrush ChildNodeColor = new SolidColorBrush(Color.Parse("#35694A"));
+    private readonly IBrush RepeaterNodeColor = new SolidColorBrush(Color.Parse("#78542C"));
     private readonly IBrush ExternalNodeColor = new SolidColorBrush(Color.Parse("#62437E"));
     private const string AllEventsIcon = "M3,5 H5 V7 H3 Z M8,5 H21 V7 H8 Z M3,11 H5 V13 H3 Z M8,11 H21 V13 H8 Z M3,17 H5 V19 H3 Z M8,17 H21 V19 H8 Z";
     private const string ConnectedEventsIcon = "M3,4 H21 L14,12 V19 L10,21 V12 Z";
@@ -108,6 +110,8 @@ public partial class GraphPanel : UserControl, IDisposable
     public void Dispose()
     {
         _disposed = true;
+        UpdateToolbars();
+        _toolbars.Clear();
         _componentMenu?.Close();
         _camera.Changed -= UpdateCamera;
         _hooks.RemoveHook<OpenComponentHook>(Opened);
@@ -122,6 +126,40 @@ public partial class GraphPanel : UserControl, IDisposable
         _hooks.RemoveHook<PropertyChangedHook>(NodePropertyChanged);
         _hooks.RemoveHook<ComponentIconChangedHook>(IconChanged);
         _hooks.RemoveHook<EventGraphChangedHook>(GraphChanged);
+    }
+
+    /// <summary>Creates the controls for the Graph toolbar group.</summary>
+    public StackPanel CreateToolbarControl()
+    {
+        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        void Add(string name, string tip, string icon, Action action, double leftMargin = 0)
+        {
+            var button = new Button
+            {
+                Name = name,
+                Padding = new Thickness(5),
+                Margin = new Thickness(leftMargin, 0, 0, 0),
+                Content = new PathIcon { Data = Geometry.Parse(icon), Width = 16, Height = 16 }
+            };
+            ToolTip.SetTip(button, tip);
+            button.Click += (_, _) => action();
+            toolbar.Children.Add(button);
+        }
+
+        Add("AddGroupButton", "Add group", "M3,3 H21 V8 H19 V5 H5 V19 H19 V16 H21 V21 H3 Z M14,11 H17 V8 H19 V11 H22 V13 H19 V16 H17 V13 H14 Z", AddGroup);
+        Add("AddPassThroughButton", "Add pass-through repeater", "M3,10 H15 V6 L22,12 L15,18 V14 H3 Z", () => AddRepeater(EventRepeaterKind.PassThrough), 4);
+        Add("AddAndRepeaterButton", "Add AND repeater", "M3,4 H11 C17,4 21,7 21,12 C21,17 17,20 11,20 H3 Z M6,7 V17 H11 C15,17 18,15 18,12 C18,9 15,7 11,7 Z", () => AddRepeater(EventRepeaterKind.And));
+        Add("AddOrRepeaterButton", "Add OR repeater", "M3,4 C6,8 6,16 3,20 H10 C16,20 20,17 22,12 C20,7 16,4 10,4 Z M8,7 C9,10 9,14 8,17 H10 C14,17 17,15 19,12 C17,9 14,7 10,7 Z", () => AddRepeater(EventRepeaterKind.Or));
+        _toolbars.Add(toolbar);
+        UpdateToolbars();
+        return toolbar;
+    }
+
+    private void UpdateToolbars()
+    {
+        var enabled = !_disposed && _root?.Template?.Code is EventComponentCode && !_root.ReadOnly;
+        foreach (var toolbar in _toolbars)
+            toolbar.IsEnabled = enabled;
     }
 
     private void OnUI(Action action)
@@ -224,7 +262,7 @@ public partial class GraphPanel : UserControl, IDisposable
         ValidationMessage.Text = "";
         var supported = _root?.Template?.Code is EventComponentCode;
         GraphCanvas.IsEnabled = supported;
-        AddGroupButton.IsEnabled = supported && !_root.ReadOnly;
+        UpdateToolbars();
         if (!supported)
         {
             ValidationMessage.Text = _root == null ? "Open a component to edit events."
@@ -245,6 +283,8 @@ public partial class GraphPanel : UserControl, IDisposable
         var nodes = components.Where(pair => IsVisibleFromRoot(pair.Component))
             .Select(pair => new Node(pair.Key, pair.Key.Length == 0 ? pair.Component.Name + " (self)"
                 : pair.Component.Name + " : " + pair.Component.ClassName + " (" + pair.Key + ")", pair.Component)).ToList();
+        nodes.AddRange(_root.EventGraph.Nodes.Where(node => node.Repeater.HasValue)
+            .Select(node => new Node(node.Key, RepeaterLabel(node.Repeater.Value), null, node.Repeater)));
         nodes.Add(new Node(EventGraph.GlobalKey, "Global", null));
         // Keep broken endpoints visible so connections remain inspectable and removable after a tree edit.
         foreach (var key in _root.EventGraph.Connections.SelectMany(edge => new[] { edge.Source, edge.Target })
@@ -445,7 +485,7 @@ public partial class GraphPanel : UserControl, IDisposable
         _resources.Get<IComponentProvider>().Save(_project, _root);
     }
 
-    private List<EventSignalDefinition> VisibleSignals(string key)
+    private List<EventGraphSignal> VisibleSignals(string key)
     {
         try
         {
@@ -458,11 +498,11 @@ public partial class GraphPanel : UserControl, IDisposable
         catch (InvalidOperationException exception)
         {
             ValidationMessage.Text = exception.Message;
-            return new List<EventSignalDefinition>();
+            return new List<EventGraphSignal>();
         }
     }
 
-    private List<EventInputDefinition> VisibleInputs(string key)
+    private List<EventGraphInput> VisibleInputs(string key)
     {
         try
         {
@@ -474,7 +514,7 @@ public partial class GraphPanel : UserControl, IDisposable
         catch (InvalidOperationException exception)
         {
             ValidationMessage.Text = exception.Message;
-            return new List<EventInputDefinition>();
+            return new List<EventGraphInput>();
         }
     }
 
@@ -483,7 +523,7 @@ public partial class GraphPanel : UserControl, IDisposable
     private List<EventConnection> HandlerConnections(string key) => AllConnections()
         .Where(edge => edge.Target == key && edge.Input == null).ToList();
 
-    private void AddGroup_Click(object sender, RoutedEventArgs e)
+    private void AddGroup()
     {
         var x = _camera.X + GraphViewport.Bounds.Width / (2 * _camera.Zoom) - 200;
         var y = _camera.Y + GraphViewport.Bounds.Height / (2 * _camera.Zoom) - 150;
@@ -575,6 +615,23 @@ public partial class GraphPanel : UserControl, IDisposable
             .OrderBy(GroupDepth)
             .LastOrDefault();
     }
+
+    private void AddRepeater(EventRepeaterKind kind)
+    {
+        var key = "$repeater-" + Guid.NewGuid().ToString("N");
+        var x = _camera.X + GraphViewport.Bounds.Width / (2 * _camera.Zoom) - NodeWidth / 2;
+        var y = _camera.Y + GraphViewport.Bounds.Height / (2 * _camera.Zoom) - 60;
+        Change("Add " + RepeaterLabel(kind) + " event repeater", graph =>
+            graph.Nodes.Add(new EventGraphNode { Key = key, Repeater = kind, X = x, Y = y }));
+    }
+
+    private static string RepeaterLabel(EventRepeaterKind kind) => kind switch
+    {
+        EventRepeaterKind.PassThrough => "Pass-through",
+        EventRepeaterKind.And => "AND",
+        EventRepeaterKind.Or => "OR",
+        _ => "Unknown repeater"
+    };
 
     private void BuildGroup(EventGraphGroup group)
     {
@@ -784,16 +841,17 @@ public partial class GraphPanel : UserControl, IDisposable
         return new Size(width, height);
     }
 
-    private void BuildNode(Node node, List<EventSignalDefinition> events, List<EventInputDefinition> inputs, Point position)
+    private void BuildNode(Node node, List<EventGraphSignal> events, List<EventGraphInput> inputs, Point position)
     {
         var stored = _root.EventGraph.GetNode(node.Key);
         var layoutLocked = IsNodeLayoutLocked(node.Key);
         var handlers = HandlerConnections(node.Key);
+        var hasPorts = node.Component != null || node.Repeater.HasValue;
         var width = Math.Max(MinNodeWidth, stored?.Width ?? NodeWidth);
         var minimumHeight = 66 + 28 * Math.Max(events.Count, inputs.Count + handlers.Count) + ResizeGripSize;
         var height = Math.Max(minimumHeight, stored?.Height ?? minimumHeight);
         var body = new StackPanel();
-        var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 4 };
+        var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 4 };
         if (node.Component != null)
         {
             var icon = new Image
@@ -834,6 +892,7 @@ public partial class GraphPanel : UserControl, IDisposable
         var header = new Border
         {
             Background = node.Key == EventGraph.SelfKey ? OpenedNodeColor
+                : node.Repeater.HasValue ? RepeaterNodeColor
                 : EventGraph.IsConnectorKey(node.Key) ? ExternalNodeColor : ChildNodeColor,
             Padding = new Thickness(6, 4), Height = 36,
             Child = heading
@@ -851,29 +910,112 @@ public partial class GraphPanel : UserControl, IDisposable
         };
         if (node.Component != null)
             header.ContextMenu = CreateComponentContextMenu(header, node.Component);
+        else if (node.Repeater.HasValue)
+        {
+            var choices = new List<(string Value, string Label)>
+            {
+                (null, "Triggering event"),
+                ("TypeOEvent", "New TypeOEvent")
+            };
+            choices.AddRange(node.Repeater == EventRepeaterKind.PassThrough
+                ? new[] { ("In", "Input In") }
+                : new[] { ("A", "Input A"), ("B", "Input B") });
+            List<MenuItem> CreateOutputChoices()
+            {
+                var items = new List<MenuItem>();
+                foreach (var (value, choiceLabel) in choices)
+                {
+                    var choice = new MenuItem
+                    {
+                        Header = choiceLabel, ToggleType = MenuItemToggleType.Radio,
+                        IsChecked = _root.EventGraph.GetNode(node.Key).RepeaterOutput == value
+                    };
+                    choice.Click += (_, _) =>
+                    {
+                        Change("Change repeater output", graph => graph.GetNode(node.Key).RepeaterOutput = value);
+                        var selected = _root.EventGraph.GetNode(node.Key).RepeaterOutput;
+                        var selectedLabel = choices.FirstOrDefault(entry => entry.Value == selected).Label;
+                        foreach (var item in items)
+                            item.IsChecked = Equals(item.Header, selectedLabel);
+                    };
+                    items.Add(choice);
+                }
+                return items;
+            }
+            var outputMenu = new MenuItem { Header = "Output event", IsEnabled = !_root.ReadOnly };
+            foreach (var choice in CreateOutputChoices())
+                outputMenu.Items.Add(choice);
+            var outputButton = new Button
+            {
+                Tag = "Change repeater output", IsEnabled = !_root.ReadOnly,
+                Content = new PathIcon
+                {
+                    Data = Geometry.Parse("M3,5 H15 V7 H3 Z M3,11 H15 V13 H3 Z M3,17 H15 V19 H3 Z M17,9 L22,12 L17,15 Z"),
+                    Width = 16, Height = 16
+                },
+                Padding = new Thickness(4, 0), Width = 26, Height = 24, MinWidth = 0, MinHeight = 0
+            };
+            const string outputTip = "Change repeater output event";
+            ToolTip.SetTip(outputButton, outputTip);
+            Avalonia.Automation.AutomationProperties.SetName(outputButton, outputTip);
+            var buttonMenu = CreateContextMenu(outputButton, CreateOutputChoices().ToArray());
+            buttonMenu.PlacementAnchor = PopupAnchor.BottomLeft;
+            buttonMenu.PlacementGravity = PopupGravity.BottomRight;
+            outputButton.ContextMenu = buttonMenu;
+            outputButton.Click += (_, _) => buttonMenu.Open(outputButton);
+            Grid.SetColumn(outputButton, 3);
+            heading.Children.Add(outputButton);
+            var remove = new MenuItem { Header = "Delete repeater", IsEnabled = !_root.ReadOnly };
+            remove.Click += (_, _) => Change("Delete event repeater", graph =>
+            {
+                graph.Connections.RemoveAll(edge => edge.Source == node.Key || edge.Target == node.Key);
+                graph.Nodes.RemoveAll(item => item.Key == node.Key && item.Repeater.HasValue);
+                foreach (var group in graph.Groups)
+                    group.Nodes.RemoveAll(key => key == node.Key);
+            });
+            header.ContextMenu = CreateContextMenu(header, outputMenu, remove);
+        }
         body.Children.Add(header);
         if (!EventGraph.IsConnectorKey(node.Key) && node.Component != null)
         {
             body.Children.Add(new TextBlock { Text = "> New Handle", Height = 28, Padding = new Thickness(6), Foreground = Brushes.LightGreen });
             _inputs[(node.Key, null)] = position + new Vector(0, 50);
         }
+        else if (node.Repeater.HasValue)
+        {
+            var output = _root.EventGraph.GetNode(node.Key).RepeaterOutput;
+            var description = output switch
+            {
+                null => "Output: triggering event",
+                "TypeOEvent" => "Output: new TypeOEvent",
+                _ => "Output: input " + output
+            };
+            var outputLabel = new TextBlock
+            {
+                Text = description, Height = 28, Padding = new Thickness(6), Foreground = Brushes.LightGreen,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            ToolTip.SetTip(outputLabel, description + " (use the header button or right-click the header to change)");
+            body.Children.Add(outputLabel);
+        }
         else
             body.Children.Add(new TextBlock { Text = "External event source", Height = 28, Padding = new Thickness(6) });
         var rows = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions(node.Component == null ? "*" : "*,*")
+            ColumnDefinitions = new ColumnDefinitions(hasPorts ? "*,*" : "*")
         };
         var inputPorts = new StackPanel();
         var outputPorts = new StackPanel();
         rows.Children.Add(inputPorts);
-        Grid.SetColumn(outputPorts, node.Component == null ? 0 : 1);
+        Grid.SetColumn(outputPorts, hasPorts ? 1 : 0);
         rows.Children.Add(outputPorts);
         for (var index = 0; index < inputs.Count; index++)
         {
             var input = inputs[index];
             var port = new TextBlock
             {
-                Tag = input, Text = "> " + input.Name + (input.EventType == null ? "" : " : " + ShortName(input.EventType.FullName)),
+                Tag = (object)input.Definition ?? input,
+                Text = "> " + input.Name + (input.EventType == null ? "" : " : " + ShortName(input.EventType.FullName)),
                 Height = 28, Padding = new Thickness(6), Foreground = Brushes.LightGreen,
                 Background = Brushes.Transparent, TextTrimming = TextTrimming.CharacterEllipsis
             };
@@ -1101,7 +1243,7 @@ public partial class GraphPanel : UserControl, IDisposable
         var point = e.GetPosition(GraphCanvas);
         var box = _boxes.Values.Reverse().FirstOrDefault(node => node.IsVisible &&
             new Rect(Canvas.GetLeft(node), Canvas.GetTop(node), node.Bounds.Width, node.Bounds.Height).Contains(point));
-        var parent = box == null ? _root : EventGraphModel.FindComponent(_root, (string)box.Tag);
+        var parent = box == null ? _root : EventGraphModel.FindComponent(_root, (string)box.Tag) ?? _root;
         return new AddNodeCommandData { Project = _project, Node = parent, Definition = ViewerDragPayload.Component };
     }
 
@@ -1614,6 +1756,31 @@ public partial class GraphPanel : UserControl, IDisposable
         var before = new EventGraph(root.EventGraph);
         var after = new EventGraph(before);
         edit(after);
+        foreach (var repeater in after.Nodes.Where(node => node.Repeater.HasValue))
+        {
+            var previous = before.GetNode(repeater.Key);
+            if (previous?.Repeater == null) continue;
+            var incoming = after.Connections.Where(edge => edge.Target == repeater.Key)
+                .Select(edge => (edge.Input, edge.EventType)).OrderBy(edge => edge.Input).ThenBy(edge => edge.EventType);
+            var previousIncoming = before.Connections.Where(edge => edge.Target == repeater.Key)
+                .Select(edge => (edge.Input, edge.EventType)).OrderBy(edge => edge.Input).ThenBy(edge => edge.EventType);
+            if (previous.RepeaterOutput == repeater.RepeaterOutput && incoming.SequenceEqual(previousIncoming)) continue;
+            if (!after.Connections.Any(edge => edge.Source == repeater.Key)) continue;
+            Type outputType;
+            try { outputType = EventGraphModel.RepeaterEventType(after, repeater); }
+            catch (InvalidOperationException exception)
+            {
+                ValidationMessage.Text = exception.Message;
+                _resources.Get<ILogModel>().Log(exception.Message);
+                return;
+            }
+            if (after.Connections.Any(edge => edge.Source == repeater.Key && edge.EventType != outputType?.FullName))
+            {
+                ValidationMessage.Text = "Disconnect the repeater's output connections before changing its output event type.";
+                _resources.Get<ILogModel>().Log(ValidationMessage.Text);
+                return;
+            }
+        }
         var resources = _resources;
         var project = _project;
         void Apply(EventGraph graph)

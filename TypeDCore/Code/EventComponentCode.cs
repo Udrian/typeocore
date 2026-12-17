@@ -97,18 +97,34 @@ public abstract class EventComponentCode : ComponentTypeCode
                 Writer.AddLine("//Events");
         }
 
+        var repeaters = new Dictionary<string, string>();
+        foreach (var node in Component.EventGraph.Nodes.Where(node => node.Repeater.HasValue))
+        {
+            var payloadType = EventGraphModel.RepeaterEventType(Component, node.Key);
+            if (payloadType == null) continue;
+            var variable = $"eventRepeater{repeaters.Count}";
+            var eventType = EventGraphModel.PayloadTypeName(payloadType.FullName);
+            Writer.AddLine($"var {variable} = new global::TypeOEngine.Typedeaf.Core.Engine.Events.EventRepeater<{eventType}>(Events, global::TypeOEngine.Typedeaf.Core.Engine.Events.EventRepeaterMode.{node.Repeater}, {Literal(node.RepeaterOutput)});");
+            repeaters.Add(node.Key, variable);
+        }
+
         foreach (var connection in Component.EventGraph.Connections)
         {
-            var target = Reference(connection.Target);
-            var call = connection.Input != null
-                ? $"{target}.Events.HandleInput({Literal(connection.Input)}, e);"
-                : connection.Target == EventGraph.SelfKey
-                ? $"{connection.Handler}(e);"
-                : $"{connection.Handler}({target}, e);";
+            var targetIsRepeater = repeaters.TryGetValue(connection.Target, out var repeaterTarget);
+            var target = targetIsRepeater ? repeaterTarget : Reference(connection.Target);
+            var call = targetIsRepeater
+                ? $"{target}.AcceptEvent({Literal(connection.Input)}, e);"
+                : connection.Input != null
+                    ? $"{target}.Events.HandleInput({Literal(connection.Input)}, e);"
+                    : connection.Target == EventGraph.SelfKey
+                        ? $"{connection.Handler}(e);"
+                        : $"{connection.Handler}({target}, e);";
             var eventType = EventGraphModel.PayloadTypeName(connection.EventType);
             var signal = EventGraphModel.ResolveSignal(Component, connection, Project);
             var signalName = Literal(signal.Name);
-            if (connection.Source == EventGraph.GlobalKey)
+            if (repeaters.TryGetValue(connection.Source, out var repeaterSource))
+                Writer.AddLine($"{repeaterSource}.Repeated += e => {{ {call} }};");
+            else if (connection.Source == EventGraph.GlobalKey)
                 Writer.AddLine($"Events.SubscribeGlobal<{eventType}>({signalName}, e => {{ {call} }});");
             else
                 Writer.AddLine($"Events.SubscribeTo<{eventType}>({Reference(connection.Source)}.Events.GetSignal<{eventType}>({signalName}), e => {{ {call} }});");

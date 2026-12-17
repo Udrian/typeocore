@@ -18,6 +18,8 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
 
         internal EventHandlerTable Local { get; } = new();
         internal TypeOObject Owner => _owner;
+        /// <summary>Gets the current frame number of the owning object's context.</summary>
+        public long FrameNumber => Manager.FrameNumber;
 
         internal void BindSignals()
         {

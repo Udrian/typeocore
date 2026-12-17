@@ -170,6 +170,18 @@ Connections store the signal property name, payload type, and named target input
 JSON's `EventGraph`, alongside the layout. Legacy type-only connections are
 migrated when exactly one exposed signal matches; ambiguous or missing matches
 remain visible as validation errors and must be disconnected and rewired.
+Pass-through, AND, and OR repeater inputs accept different event types, including
+multiple connections to one input. Use the repeater header's output button, or
+right-click its header and choose **Output event**, to forward a selected input
+or emit a new `TypeOEvent`.
+AND forwards the latest selected-input event from the current frame when both
+inputs have fired. OR fires once on the first input in a frame; if that was not
+the selected input, it emits a new `TypeOEvent`. Its selected-input output is
+therefore typed as `TypeOEvent`. A selected pass-through or AND input uses its
+specific event type when all connections to that input have the same type;
+otherwise its output is `TypeOEvent`. Existing repeaters default to forwarding
+the triggering event. Disconnect outgoing connections before an edit that would
+change the output type.
 Subscriptions
 are generated in the opened component's initialization, after its children exist.
 Endpoints are resolved once through the normal object managers and captured as

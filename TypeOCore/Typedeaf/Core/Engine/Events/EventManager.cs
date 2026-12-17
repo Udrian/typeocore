@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Threading;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 
@@ -23,6 +24,7 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
         private readonly object _attachmentLock = new();
         private readonly HashSet<TypeOObject> _attached = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<TypeOObject, TypeOObject> _parents = new(ReferenceEqualityComparer.Instance);
+        private long _frameNumber;
 
         internal EventManager()
         {
@@ -30,6 +32,8 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
 
         /// <summary>Gets the number of events waiting for <see cref="DispatchQueued"/>.</summary>
         public int QueuedCount => _queue.Count;
+        /// <summary>Gets the current frame number, advanced whenever queued events are dispatched.</summary>
+        public long FrameNumber => Interlocked.Read(ref _frameNumber);
 
         /// <summary>Subscribes a handler, not owned by any object, to a global event type and its derived types.</summary>
         /// <returns>A subscription that unsubscribes the handler when disposed.</returns>
@@ -54,6 +58,7 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
         /// </summary>
         public void DispatchQueued()
         {
+            Interlocked.Increment(ref _frameNumber);
             var count = _queue.Count;
             for (var i = 0; i < count && _queue.TryDequeue(out var pending); i++)
             {

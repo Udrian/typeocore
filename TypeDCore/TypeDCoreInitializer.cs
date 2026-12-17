@@ -402,6 +402,11 @@ namespace TypeDCore
             AddToolbarTool(hook, "Rotate", EditorTool.Rotate, "M8.45 5.55L13 1V4C17.41 4 21 7.59 21 12C21 16.41 17.41 20 13 20C8.59 20 5 16.41 5 12H7C7 15.31 9.69 18 13 18C16.31 18 19 15.31 19 12C19 8.69 16.31 6 13 6V9L8.45 5.55Z");
             AddToolbarTool(hook, "Origin", EditorTool.Origin, "M12,3 C6.48,3 2,7.48 2,13 C2,18.52 6.48,23 12,23 C17.52,23 22,18.52 22,13 C22,7.48 17.52,3 12,3 M12,5 L12,21 M3,13 L21,13");
             AddBoundingBoxToolbarToggle(hook);
+            hook.Toolbar.Add("Graph", new ToolbarItem
+            {
+                Name = "Graph",
+                CreateControl = GraphPanel.CreateToolbarControl
+            });
 
             hook.Menu.Items.Add(
                 new MenuItem() {

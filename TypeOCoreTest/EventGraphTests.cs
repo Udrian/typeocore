@@ -202,6 +202,170 @@ public class EventGraphTests
         finally { engine.Context.Exit(); }
     }
 
+    [Fact]
+    public void GeneratedEventRepeatersForwardAndGateEventsPerFrame()
+    {
+        var owner = Definition("RepeaterOwner", runtimeBase: typeof(RepeaterGraphEntity));
+        var repeaters = new[]
+        {
+            new EventGraphNode { Key = "$repeater-pass", Repeater = EventRepeaterKind.PassThrough },
+            new EventGraphNode { Key = "$repeater-and", Repeater = EventRepeaterKind.And },
+            new EventGraphNode { Key = "$repeater-or", Repeater = EventRepeaterKind.Or }
+        };
+        owner.EventGraph.Nodes.AddRange(repeaters);
+        var ping = typeof(EventSystemTests.Ping).FullName;
+        owner.EventGraph.Connections.AddRange(new[]
+        {
+            new EventConnection { Source = "", Signal = "Pulse", Target = "$repeater-pass", Input = "In", EventType = ping },
+            new EventConnection { Source = "$repeater-pass", Signal = "Output", Target = "", Input = "Pass", EventType = ping },
+            new EventConnection { Source = "", Signal = "Pulse", Target = "$repeater-and", Input = "A", EventType = ping },
+            new EventConnection { Source = "", Signal = "OtherPulse", Target = "$repeater-and", Input = "B", EventType = ping },
+            new EventConnection { Source = "$repeater-and", Signal = "Output", Target = "", Input = "And", EventType = ping },
+            new EventConnection { Source = "", Signal = "Pulse", Target = "$repeater-or", Input = "A", EventType = ping },
+            new EventConnection { Source = "", Signal = "OtherPulse", Target = "$repeater-or", Input = "B", EventType = ping },
+            new EventConnection { Source = "$repeater-or", Signal = "Output", Target = "", Input = "Or", EventType = ping }
+        });
+
+        var (user, generated) = new TestCode(owner).Output();
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+            .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path))
+            .Append(MetadataReference.CreateFromFile(typeof(Entity).Assembly.Location))
+            .Append(MetadataReference.CreateFromFile(typeof(RepeaterGraphEntity).Assembly.Location));
+        var compilation = CSharpCompilation.Create("RepeaterGraph" + Guid.NewGuid().ToString("N"),
+            new[] { user, generated }.Select(source => CSharpSyntaxTree.ParseText(source)), references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        var type = Assembly.Load(output.ToArray()).GetType("GraphGame.RepeaterOwner", true);
+        var engine = (TypeO)TypeO.Create<EventSystemTests.EventGame>("Repeater graph codegen");
+        engine.Start();
+        try
+        {
+            var scene = ((EventSystemTests.EventGame)engine.Context.Game).Scene;
+            var parent = scene.Entities.Create<EventSystemTests.Node>("parent");
+            var instance = (RepeaterGraphEntity)parent.Entities.Create(type, "owner");
+
+            instance.Pulse.Emit(new EventSystemTests.Ping());
+            instance.OtherPulse.Emit(new EventSystemTests.Ping());
+            Assert.Equal(1, instance.PassCalls);
+            Assert.Equal(1, instance.AndCalls);
+            Assert.Equal(1, instance.OrCalls);
+
+            engine.Context.Events.DispatchQueued();
+            instance.Pulse.Emit(new EventSystemTests.Ping());
+            engine.Context.Events.DispatchQueued();
+            instance.OtherPulse.Emit(new EventSystemTests.Ping());
+            Assert.Equal(1, instance.AndCalls);
+            instance.Pulse.Emit(new EventSystemTests.Ping());
+            Assert.Equal(2, instance.AndCalls);
+            Assert.Equal(3, instance.PassCalls);
+            Assert.Equal(3, instance.OrCalls);
+        }
+        finally { engine.Context.Exit(); }
+    }
+
+    [Fact]
+    public void MixedRepeaterInputsGenerateTypedAndBaseOutputs()
+    {
+        var owner = Definition("MixedRepeaterOwner", runtimeBase: typeof(MixedRepeaterGraphEntity));
+        owner.EventGraph.Nodes.AddRange(new[]
+        {
+            new EventGraphNode { Key = "$pass", Repeater = EventRepeaterKind.PassThrough, RepeaterOutput = "In" },
+            new EventGraphNode { Key = "$and", Repeater = EventRepeaterKind.And, RepeaterOutput = "A" },
+            new EventGraphNode { Key = "$or", Repeater = EventRepeaterKind.Or, RepeaterOutput = "A" },
+            new EventGraphNode { Key = "$basic", Repeater = EventRepeaterKind.PassThrough, RepeaterOutput = "TypeOEvent" },
+            new EventGraphNode { Key = "$legacy", Repeater = EventRepeaterKind.And }
+        });
+        var ping = typeof(EventSystemTests.Ping).FullName;
+        var generic = typeof(GenericGraphEvent<int>).FullName;
+        var basic = typeof(TypeOEvent).FullName;
+        owner.EventGraph.Connections.AddRange(new[]
+        {
+            new EventConnection { Source = "", Signal = "Pulse", Target = "$pass", Input = "In", EventType = ping },
+            new EventConnection { Source = "", Signal = "GenericPulse", Target = "$pass", Input = "In", EventType = generic },
+            new EventConnection { Source = "$pass", Signal = "Output", Target = "", Input = "CapturePass", EventType = basic },
+            new EventConnection { Source = "", Signal = "Pulse", Target = "$and", Input = "A", EventType = ping },
+            new EventConnection { Source = "", Signal = "GenericPulse", Target = "$and", Input = "B", EventType = generic },
+            new EventConnection { Source = "$and", Signal = "Output", Target = "", Input = "CaptureAnd", EventType = ping },
+            new EventConnection { Source = "", Signal = "Pulse", Target = "$or", Input = "A", EventType = ping },
+            new EventConnection { Source = "", Signal = "GenericPulse", Target = "$or", Input = "B", EventType = generic },
+            new EventConnection { Source = "$or", Signal = "Output", Target = "", Input = "CaptureOr", EventType = basic },
+            new EventConnection { Source = "", Signal = "Pulse", Target = "$basic", Input = "In", EventType = ping },
+            new EventConnection { Source = "$basic", Signal = "Output", Target = "", Input = "CaptureBasic", EventType = basic },
+            new EventConnection { Source = "", Signal = "Pulse", Target = "$legacy", Input = "A", EventType = ping },
+            new EventConnection { Source = "", Signal = "GenericPulse", Target = "$legacy", Input = "B", EventType = generic },
+            new EventConnection { Source = "$legacy", Signal = "Output", Target = "", Input = "CaptureLegacy", EventType = basic }
+        });
+        var (user, generated) = new TestCode(owner).Output();
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+            .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path))
+            .Append(MetadataReference.CreateFromFile(typeof(Entity).Assembly.Location))
+            .Append(MetadataReference.CreateFromFile(typeof(MixedRepeaterGraphEntity).Assembly.Location));
+        var compilation = CSharpCompilation.Create("MixedRepeaterGraph" + Guid.NewGuid().ToString("N"),
+            new[] { user, generated }.Select(source => CSharpSyntaxTree.ParseText(source)), references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        var type = Assembly.Load(output.ToArray()).GetType("GraphGame.MixedRepeaterOwner", true);
+        var engine = (TypeO)TypeO.Create<EventSystemTests.EventGame>("Mixed repeater graph");
+        engine.Start();
+        try
+        {
+            var scene = ((EventSystemTests.EventGame)engine.Context.Game).Scene;
+            var parent = scene.Entities.Create<EventSystemTests.Node>("parent");
+            var instance = (MixedRepeaterGraphEntity)parent.Entities.Create(type, "owner");
+            var first = new EventSystemTests.Ping();
+            var latest = new EventSystemTests.Ping();
+            var other = new GenericGraphEvent<int>();
+            instance.Pulse.Emit(first);
+            instance.Pulse.Emit(latest);
+            instance.GenericPulse.Emit(other);
+            Assert.Equal(new TypeOEvent[] { first, latest, other }, instance.PassEvents);
+            Assert.Same(latest, Assert.Single(instance.AndEvents));
+            Assert.Same(first, Assert.Single(instance.OrEvents));
+            Assert.Same(other, Assert.Single(instance.LegacyEvents));
+            Assert.All(instance.BasicEvents, evt => Assert.IsType<TypeOEvent>(evt));
+            Assert.Equal(2, instance.BasicEvents.Count);
+
+            engine.Context.Events.DispatchQueued();
+            instance.GenericPulse.Emit(new GenericGraphEvent<int>());
+            Assert.IsType<TypeOEvent>(instance.OrEvents.Last());
+            Assert.Equal(2, instance.OrEvents.Count);
+            instance.Pulse.Emit(new EventSystemTests.Ping());
+            Assert.Equal(2, instance.OrEvents.Count);
+            Assert.Equal(2, instance.AndEvents.Count);
+
+            engine.Context.Events.DispatchQueued();
+            instance.GenericPulse.Emit(new GenericGraphEvent<int>());
+            engine.Context.Events.DispatchQueued();
+            instance.Pulse.Emit(new EventSystemTests.Ping());
+            Assert.Equal(2, instance.AndEvents.Count);
+
+            var selectedB = new EventRepeater<GenericGraphEvent<int>>(instance.Events, EventRepeaterMode.And, "B");
+            var selectedEvents = new List<GenericGraphEvent<int>>();
+            selectedB.Repeated += selectedEvents.Add;
+            var earlierB = new GenericGraphEvent<int>();
+            var latestB = new GenericGraphEvent<int>();
+            selectedB.AcceptEvent("B", earlierB);
+            selectedB.AcceptEvent("B", latestB);
+            selectedB.AcceptEvent("A", new EventSystemTests.Ping());
+            Assert.Same(latestB, Assert.Single(selectedEvents));
+
+            var legacy = new EventRepeater<EventSystemTests.Ping>(instance.Events, EventRepeaterMode.PassThrough);
+            EventSystemTests.Ping legacyOutput = null;
+            legacy.Repeated += evt => legacyOutput = evt;
+            legacy.Accept("In", first);
+            Assert.Same(first, legacyOutput);
+            Assert.Throws<ArgumentException>(() =>
+                new EventRepeater<TypeOEvent>(instance.Events, EventRepeaterMode.PassThrough, "B"));
+        }
+        finally { engine.Context.Exit(); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -421,8 +585,13 @@ public class EventGraphTests
             var previousResources = resourceProperty.GetValue(null);
             resourceProperty.SetValue(null, resources);
             using var panel = new GraphPanel(project, resources);
+            var graphToolbar = panel.CreateToolbarControl();
             Application.Current.Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
-            var window = new Window { Width = 1300, Height = 800, Content = panel };
+            var layout = new DockPanel();
+            DockPanel.SetDock(graphToolbar, Avalonia.Controls.Dock.Top);
+            layout.Children.Add(graphToolbar);
+            layout.Children.Add(panel);
+            var window = new Window { Width = 1300, Height = 800, Content = layout };
             window.Show();
             window.UpdateLayout();
             try
@@ -584,7 +753,7 @@ public class EventGraphTests
                     var groupTestInput = WindowPoint(new Point(400, 80));
                     Drag(groupTestOutput, groupTestInput);
                     Assert.Single(root.EventGraph.Connections);
-                    var add = panel.FindControl<Button>("AddGroupButton");
+                    var add = graphToolbar.Children.OfType<Button>().Single(button => button.Name == "AddGroupButton");
                     Assert.True(add.IsEnabled);
                     var addPoint = add.TranslatePoint(new Point(add.Bounds.Width / 2, add.Bounds.Height / 2), window).Value;
                     window.MouseDown(addPoint, MouseButton.Left, RawInputModifiers.None);
@@ -2105,6 +2274,15 @@ public class EventGraphTests
                 throw new InvalidOperationException(service.Name);
             });
             using var panel = new GraphPanel(project, resources);
+            var graphToolbar = panel.CreateToolbarControl();
+            Assert.Equal(new[] { "AddGroupButton", "AddPassThroughButton", "AddAndRepeaterButton", "AddOrRepeaterButton" },
+                graphToolbar.Children.OfType<Button>().Select(button => button.Name));
+            Assert.All(graphToolbar.Children.OfType<Button>(), button =>
+            {
+                Assert.IsType<PathIcon>(button.Content);
+                Assert.False(string.IsNullOrWhiteSpace(ToolTip.GetTip(button) as string));
+            });
+            Application.Current.Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
             var window = new Window { Width = 1300, Height = 800, Content = panel };
             window.Show();
             window.UpdateLayout();
@@ -2114,6 +2292,7 @@ public class EventGraphTests
                 Border Box(string key) => canvas.Children.OfType<Border>().Single(box => Equals(box.Tag, key));
                 List<string> Ports(string key) => Box(key).GetVisualDescendants().OfType<TextBlock>()
                     .Select(block => block.Tag).OfType<string>().ToList();
+                Assert.False(panel.FindControl<Border>("ValidationOverlay").IsVisible);
                 Assert.Contains("OtherPulse", Ports(""));
                 Assert.DoesNotContain("Unexposed", Ports(""));
                 var inputs = Box("").GetVisualDescendants().OfType<TextBlock>().Select(port => port.Tag)
@@ -2140,12 +2319,114 @@ public class EventGraphTests
                 Assert.True(history.Undo());
                 Assert.Equal(globalPorts, Ports(EventGraph.GlobalKey));
                 Assert.True(root.EventGraph.IsEmpty);
+                foreach (var (buttonName, kind) in new[]
+                {
+                    ("AddPassThroughButton", EventRepeaterKind.PassThrough),
+                    ("AddAndRepeaterButton", EventRepeaterKind.And),
+                    ("AddOrRepeaterButton", EventRepeaterKind.Or)
+                })
+                    graphToolbar.Children.OfType<Button>().Single(button => button.Name == buttonName)
+                        .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(new[] { EventRepeaterKind.PassThrough, EventRepeaterKind.And, EventRepeaterKind.Or },
+                    root.EventGraph.Nodes.Where(node => node.Repeater.HasValue).Select(node => node.Repeater.Value));
+                var andKey = root.EventGraph.Nodes.Single(node => node.Repeater == EventRepeaterKind.And).Key;
+                Button OutputButton(string key) => Box(key).GetVisualDescendants().OfType<Button>()
+                    .Single(button => Equals(button.Tag, "Change repeater output"));
+                foreach (var repeater in root.EventGraph.Nodes.Where(node => node.Repeater.HasValue))
+                {
+                    var button = OutputButton(repeater.Key);
+                    Assert.True(button.IsEnabled);
+                    Assert.Equal("Change repeater output event", ToolTip.GetTip(button));
+                    Assert.Equal(repeater.Repeater == EventRepeaterKind.PassThrough
+                            ? new[] { "Triggering event", "New TypeOEvent", "Input In" }
+                            : new[] { "Triggering event", "New TypeOEvent", "Input A", "Input B" },
+                        button.ContextMenu.Items.OfType<MenuItem>().Select(item => item.Header));
+                }
+                root.ReadOnly = true;
+                hooks.Shoot(new OpenComponentHook { Project = project, Component = root });
+                Assert.All(root.EventGraph.Nodes.Where(node => node.Repeater.HasValue),
+                    repeater => Assert.False(OutputButton(repeater.Key).IsEnabled));
+                root.ReadOnly = false;
+                hooks.Shoot(new OpenComponentHook { Project = project, Component = root });
+
+                var orKey = root.EventGraph.Nodes.Single(node => node.Repeater == EventRepeaterKind.Or).Key;
+                window.UpdateLayout();
+                var orButton = OutputButton(orKey);
+                var buttonPoint = orButton.TranslatePoint(new Point(orButton.Bounds.Width / 2, orButton.Bounds.Height / 2), window).Value;
+                var orPosition = (Canvas.GetLeft(Box(orKey)), Canvas.GetTop(Box(orKey)));
+                window.MouseMove(buttonPoint, RawInputModifiers.None);
+                window.MouseDown(buttonPoint, MouseButton.Left, RawInputModifiers.None);
+                window.MouseUp(buttonPoint, MouseButton.Left, RawInputModifiers.None);
+                Assert.True(orButton.ContextMenu.IsOpen);
+                Assert.Equal(orPosition, (Canvas.GetLeft(Box(orKey)), Canvas.GetTop(Box(orKey))));
+                orButton.ContextMenu.Close();
+
+                MenuItem OutputChoice(string label)
+                {
+                    var header = Box(andKey).GetVisualDescendants().OfType<Border>()
+                        .Single(border => border.ContextMenu?.Items.OfType<MenuItem>()
+                            .Any(item => Equals(item.Header, "Output event")) == true);
+                    return header.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Output event"))
+                        .Items.OfType<MenuItem>().Single(item => Equals(item.Header, label));
+                }
+                var andButton = OutputButton(andKey);
+                andButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Assert.True(andButton.ContextMenu.IsOpen);
+                andButton.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Input A"))
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.Equal("A", root.EventGraph.GetNode(andKey).RepeaterOutput);
+                Assert.True(OutputButton(andKey).ContextMenu.Items.OfType<MenuItem>()
+                    .Single(item => Equals(item.Header, "Input A")).IsChecked);
+                Assert.True(history.Undo());
+                Assert.Null(root.EventGraph.GetNode(andKey).RepeaterOutput);
+                Assert.True(history.Redo());
+                Assert.Equal("A", root.EventGraph.GetNode(andKey).RepeaterOutput);
+                var connect = typeof(GraphPanel).GetMethod("Connect", BindingFlags.Instance | BindingFlags.NonPublic);
+                connect.Invoke(panel, new object[] { "", "Pulse:" + typeof(EventSystemTests.Ping).FullName, andKey, "A" });
+                connect.Invoke(panel, new object[] { "", "GenericPulse:" + typeof(GenericGraphEvent<int>).FullName, andKey, "B" });
+                Assert.Equal(2, root.EventGraph.Connections.Count);
+                connect.Invoke(panel, new object[] { andKey, "Output:" + typeof(EventSystemTests.Ping).FullName, "", "Receive" });
+                Assert.Equal(3, root.EventGraph.Connections.Count);
+                OutputChoice("New TypeOEvent").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.Equal("A", root.EventGraph.GetNode(andKey).RepeaterOutput);
+                Assert.Contains("Disconnect", panel.FindControl<TextBlock>("ValidationMessage").Text);
+                Assert.True(history.Undo());
+                Assert.True(history.Undo());
+                Assert.True(history.Undo());
+                Assert.True(history.Undo());
+                Assert.Null(root.EventGraph.GetNode(andKey).RepeaterOutput);
+                Assert.True(history.Undo());
+                Assert.Equal(2, root.EventGraph.Nodes.Count(node => node.Repeater.HasValue));
+                Assert.True(history.Redo());
+                Assert.Equal(3, root.EventGraph.Nodes.Count(node => node.Repeater.HasValue));
+                Assert.True(history.Undo());
+                Assert.True(history.Undo());
+                Assert.True(history.Undo());
+                Assert.True(root.EventGraph.IsEmpty);
                 var other = Definition("Other");
                 hooks.Shoot(new OpenComponentHook { Project = project, Component = other });
+                Assert.True(graphToolbar.IsEnabled);
                 Assert.Equal(2, canvas.Children.OfType<Border>().Count());
                 Assert.Equal(globalPorts, Ports(EventGraph.GlobalKey));
                 Assert.True(other.EventGraph.IsEmpty);
                 Assert.Null(Box(EventGraph.GlobalKey).ContextMenu);
+                other.ReadOnly = true;
+                hooks.Shoot(new OpenComponentHook { Project = project, Component = other });
+                Assert.False(graphToolbar.IsEnabled);
+                other.ReadOnly = false;
+                hooks.Shoot(new OpenComponentHook { Project = project, Component = other });
+                Assert.True(graphToolbar.IsEnabled);
+                hooks.Shoot(new CloseComponentHook { Project = project, Component = other });
+                Assert.False(graphToolbar.IsEnabled);
+                window.UpdateLayout();
+                var viewport = panel.FindControl<Border>("GraphViewport");
+                var overlay = panel.FindControl<Border>("ValidationOverlay");
+                Assert.Equal(panel.Bounds.Size, viewport.Bounds.Size);
+                Assert.True(overlay.IsVisible);
+                Assert.False(overlay.IsHitTestVisible);
+                Assert.Contains("Open a component", panel.FindControl<TextBlock>("ValidationMessage").Text);
+                var overlayCenter = overlay.TranslatePoint(new Point(overlay.Bounds.Width / 2, overlay.Bounds.Height / 2), viewport);
+                Assert.True(overlayCenter.HasValue && new Rect(viewport.Bounds.Size).Contains(overlayCenter.Value));
             }
             finally { window.Close(); }
         });
@@ -2263,6 +2544,37 @@ public class SignalGraphEntity : Entity, IUpdatable
 
     [TypeOEvent]
     protected EventSignal<EventSystemTests.Ping> PrivatePulse { get; } = new();
+}
+
+public class RepeaterGraphEntity : SignalGraphEntity
+{
+    public int PassCalls { get; private set; }
+    public int AndCalls { get; private set; }
+    public int OrCalls { get; private set; }
+
+    [TypeOEventHandler("Pass")]
+    public void OnPass(EventSystemTests.Ping evt) => PassCalls++;
+
+    [TypeOEventHandler("And")]
+    public void OnAnd(EventSystemTests.Ping evt) => AndCalls++;
+
+    [TypeOEventHandler("Or")]
+    public void OnOr(EventSystemTests.Ping evt) => OrCalls++;
+}
+
+public class MixedRepeaterGraphEntity : SignalGraphEntity
+{
+    public List<TypeOEvent> PassEvents { get; } = new();
+    public List<EventSystemTests.Ping> AndEvents { get; } = new();
+    public List<TypeOEvent> OrEvents { get; } = new();
+    public List<TypeOEvent> BasicEvents { get; } = new();
+    public List<TypeOEvent> LegacyEvents { get; } = new();
+
+    [TypeOEventHandler] public void CapturePass(TypeOEvent evt) => PassEvents.Add(evt);
+    [TypeOEventHandler] public void CaptureAnd(EventSystemTests.Ping evt) => AndEvents.Add(evt);
+    [TypeOEventHandler] public void CaptureOr(TypeOEvent evt) => OrEvents.Add(evt);
+    [TypeOEventHandler] public void CaptureBasic(TypeOEvent evt) => BasicEvents.Add(evt);
+    [TypeOEventHandler] public void CaptureLegacy(TypeOEvent evt) => LegacyEvents.Add(evt);
 }
 
 public class SignalGraphScene : EventSystemTests.EventScene
