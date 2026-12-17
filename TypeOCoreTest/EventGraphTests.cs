@@ -1587,6 +1587,492 @@ public class EventGraphTests
     }
 
     [Fact]
+    public async Task GraphShowsOnlyAccessibleChildrenAndRefreshesWhenAccessChanges()
+    {
+        await AvaloniaTestSession.Run(() =>
+        {
+            var project = ComponentCreationTests.MakeProject();
+            var parent = Definition("Parent");
+            var root = Definition("Root", runtimeBase: typeof(SignalGraphEntity));
+            var child = Definition("Child", runtimeBase: typeof(SignalGraphEntity));
+            var privateChild = Definition("Private", runtimeBase: typeof(SignalGraphEntity));
+            var publicChild = Definition("Public", runtimeBase: typeof(SignalGraphEntity));
+            var grandchild = Definition("Grandchild", runtimeBase: typeof(SignalGraphEntity));
+            var localChild = Definition("Local", runtimeBase: typeof(SignalGraphEntity));
+            void Add(Component owner, Component node, string id, bool definitionChild = true)
+            {
+                WithID(node, id);
+                owner.Children.Add(node);
+                if (definitionChild) owner.DefinitionChildren.Add(node);
+                typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(node, owner);
+            }
+            Add(parent, root, "root");
+            Add(root, child, "child");
+            Add(child, privateChild, "private");
+            Add(child, publicChild, "public");
+            Add(publicChild, grandchild, "grandchild");
+            Add(child, localChild, "local", definitionChild: false);
+            publicChild.Public = true;
+            grandchild.Public = true;
+            var connection = new EventConnection
+            {
+                Source = "child/private", Signal = "Pulse", EventType = typeof(EventSystemTests.Ping).FullName,
+                Target = "", Input = "Receive"
+            };
+            root.EventGraph.Connections.Add(connection);
+            root.EventGraph.Connections.Add(new EventConnection
+            {
+                Source = "", Signal = "Pulse", EventType = typeof(EventSystemTests.Ping).FullName,
+                Target = "child/private", Input = "Receive"
+            });
+            root.EventGraph.Connections.Add(new EventConnection
+            {
+                Source = "child/private", Signal = "Pulse", EventType = typeof(EventSystemTests.Ping).FullName,
+                Target = "child/private", Input = "Receive"
+            });
+            var group = new EventGraphGroup { Name = "Child group", Nodes = new List<string> { "child" } };
+            root.EventGraph.Groups.Add(group);
+            var hooks = (IHookModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.HookModel", true));
+            var selection = Proxy<INodeSelectionModel>((method, _) => method.Name switch
+            {
+                "get_Project" => project, "get_OpenedComponent" => root, _ => null
+            });
+            var resources = Proxy<IResourceModel>((method, _) =>
+            {
+                var service = method.GetGenericArguments()[0];
+                if (service == typeof(IHookModel)) return hooks;
+                if (service == typeof(INodeSelectionModel)) return selection;
+                if (service == typeof(IIconModel)) return Proxy<IIconModel>((_, _) => null);
+                if (service == typeof(IComponentProvider)) return Proxy<IComponentProvider>((_, _) => null);
+                throw new InvalidOperationException(service.Name);
+            });
+            using var panel = new GraphPanel(project, resources);
+            var window = new Window { Width = 1300, Height = 800, Content = panel };
+            window.Show();
+            window.UpdateLayout();
+            try
+            {
+                var canvas = panel.FindControl<Canvas>("GraphCanvas");
+                string[] Keys() => canvas.Children.OfType<Border>().Select(box => box.Tag).OfType<string>().ToArray();
+                Border[] Markers() => canvas.Children.OfType<Border>()
+                    .Where(box => Equals(box.Tag, "Hidden node marker")).ToArray();
+                int Lines() => canvas.Children.OfType<Avalonia.Controls.Shapes.Path>().Count();
+                Assert.Contains("child", Keys());
+                Assert.Contains("child/public", Keys());
+                Assert.Contains("child/public/grandchild", Keys());
+                Assert.Contains("child/local", Keys());
+                Assert.DoesNotContain("child/private", Keys());
+                Assert.Single(Markers());
+                Assert.Equal(3, Lines());
+                Assert.Same(connection, root.EventGraph.Connections[0]);
+                Assert.True(Markers()[0].IsHitTestVisible);
+                var marker = Assert.Single(Markers());
+                var pen = new Avalonia.Media.Pen(Avalonia.Media.Brushes.White, 4);
+                bool LineAt(Point point) => canvas.Children.OfType<Avalonia.Controls.Shapes.Path>()
+                    .Any(line => line.Data.StrokeContains(pen, point));
+                var markerY = Canvas.GetTop(marker) + marker.Height / 2;
+                Assert.True(LineAt(new Point(Canvas.GetLeft(marker) - 1, markerY)));
+                Assert.True(LineAt(new Point(Canvas.GetLeft(marker) + marker.Width + 1, markerY)));
+
+                var missing = new EventConnection
+                {
+                    Source = "child/private", Signal = "Pulse", EventType = typeof(EventSystemTests.Ping).FullName,
+                    Target = "missing", Input = "Receive"
+                };
+                root.EventGraph.Connections.Add(missing);
+                hooks.Shoot(new ComponentPublicStateChangedHook { Parent = child, Child = privateChild });
+                Assert.Contains("missing", Keys());
+                root.EventGraph.Connections.Remove(missing);
+                hooks.Shoot(new ComponentPublicStateChangedHook { Parent = child, Child = privateChild });
+
+                marker = Assert.Single(Markers());
+                var markerPosition = new Point(Canvas.GetLeft(marker), Canvas.GetTop(marker));
+                typeof(GraphPanel).GetMethod("MoveNode", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(panel, new object[] { "child", new Vector(25, 40) });
+                typeof(GraphPanel).GetMethod("DrawEdges", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(panel, new object[] { null });
+                marker = Assert.Single(Markers());
+                Assert.Equal(markerPosition + new Vector(25, 40), new Point(Canvas.GetLeft(marker), Canvas.GetTop(marker)));
+
+                group.Collapsed = true;
+                hooks.Shoot(new ComponentPublicStateChangedHook { Parent = child, Child = privateChild });
+                Assert.Empty(Markers());
+                Assert.Equal(2, Lines());
+                var groupBox = canvas.Children.OfType<Border>()
+                    .Single(box => box.Tag is EventGraphGroup item && item.Id == group.Id);
+                var groupY = Canvas.GetTop(groupBox) + groupBox.Height / 2;
+                Assert.True(LineAt(new Point(Canvas.GetLeft(groupBox) - 1, groupY)));
+                Assert.True(LineAt(new Point(Canvas.GetLeft(groupBox) + groupBox.Width + 1, groupY)));
+                group.Collapsed = false;
+                hooks.Shoot(new ComponentPublicStateChangedHook { Parent = child, Child = privateChild });
+                Assert.Single(Markers());
+                Assert.Equal(3, Lines());
+
+                privateChild.Public = true;
+                hooks.Shoot(new ComponentPublicStateChangedHook { Parent = child, Child = privateChild });
+                Assert.Contains("child/private", Keys());
+                Assert.Empty(Markers());
+                Assert.Equal(3, Lines());
+
+                publicChild.Public = false;
+                hooks.Shoot(new ComponentPublicStateChangedHook { Parent = child, Child = publicChild });
+                Assert.DoesNotContain("child/public", Keys());
+                Assert.DoesNotContain("child/public/grandchild", Keys());
+                Assert.Contains("child/local", Keys());
+
+                privateChild.Public = false;
+                hooks.Shoot(new ComponentPublicStateChangedHook { Parent = child, Child = privateChild });
+                Assert.DoesNotContain("child/private", Keys());
+                Assert.Single(Markers());
+                Assert.Same(connection, root.EventGraph.Connections[0]);
+
+                privateChild.Removed = true;
+                hooks.Shoot(new ComponentRemovedStateChangedHook { Parent = child, Child = privateChild });
+                Assert.DoesNotContain("child/private", Keys());
+                privateChild.Removed = false;
+                privateChild.Public = true;
+                hooks.Shoot(new ComponentRemovedStateChangedHook { Parent = child, Child = privateChild });
+                Assert.Contains("child/private", Keys());
+                Assert.Same(connection, root.EventGraph.Connections[0]);
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    [Fact]
+    public async Task HiddenMarkersCanBeDraggedSavedAndUndone()
+    {
+        await AvaloniaTestSession.Run(() =>
+        {
+            var project = ComponentCreationTests.MakeProject();
+            var root = Definition("Root", runtimeBase: typeof(SignalGraphEntity));
+            var child = Definition("Child", runtimeBase: typeof(SignalGraphEntity));
+            var hidden = Definition("Private", runtimeBase: typeof(SignalGraphEntity));
+            WithID(child, "child");
+            WithID(hidden, "private");
+            root.Children.Add(child);
+            root.DefinitionChildren.Add(child);
+            child.Children.Add(hidden);
+            child.DefinitionChildren.Add(hidden);
+            typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(child, root);
+            typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(hidden, child);
+            root.EventGraph.Nodes.Add(new EventGraphNode { Key = "child", X = 350, Y = 100 });
+            root.EventGraph.Connections.Add(new EventConnection
+            {
+                Source = "child/private", Signal = "Pulse", EventType = typeof(EventSystemTests.Ping).FullName,
+                Target = "", Input = "Receive"
+            });
+            root.EventGraph.Groups.Add(new EventGraphGroup
+            {
+                X = 320, Y = 60, Width = 400, Height = 300,
+                Nodes = new List<string> { "child" }, ContentLocked = true
+            });
+            var hooks = (IHookModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.HookModel", true));
+            var history = (ICommandHistoryModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.CommandHistoryModel", true));
+            var selection = Proxy<INodeSelectionModel>((method, _) => method.Name switch
+            {
+                "get_Project" => project, "get_OpenedComponent" => root, _ => null
+            });
+            var resources = Proxy<IResourceModel>((method, _) =>
+            {
+                var service = method.GetGenericArguments()[0];
+                if (service == typeof(IHookModel)) return hooks;
+                if (service == typeof(INodeSelectionModel)) return selection;
+                if (service == typeof(ICommandHistoryModel)) return history;
+                if (service == typeof(IComponentProvider)) return Proxy<IComponentProvider>((_, _) => null);
+                if (service == typeof(IProjectModel)) return Proxy<IProjectModel>((_, _) => null);
+                if (service == typeof(ILogModel)) return Proxy<ILogModel>((_, _) => null);
+                if (service == typeof(IIconModel)) return Proxy<IIconModel>((_, _) => null);
+                throw new InvalidOperationException(service.Name);
+            });
+            using var panel = new GraphPanel(project, resources);
+            var window = new Window { Width = 1300, Height = 800, Content = panel };
+            window.Show();
+            window.UpdateLayout();
+            try
+            {
+                var canvas = panel.FindControl<Canvas>("GraphCanvas");
+                Border Marker() => Assert.Single(canvas.Children.OfType<Border>(),
+                    box => Equals(box.Tag, "Hidden node marker"));
+                Point Position() => new(Canvas.GetLeft(Marker()), Canvas.GetTop(Marker()));
+                void Refresh() => hooks.Shoot(new ComponentPublicStateChangedHook { Parent = child, Child = hidden });
+                void Drag(Vector delta)
+                {
+                    window.UpdateLayout();
+                    var marker = Marker();
+                    var start = Position();
+                    var point = marker.TranslatePoint(new Point(marker.Width / 2, marker.Height / 2), window).Value;
+                    window.MouseMove(point, RawInputModifiers.None);
+                    window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+                    window.MouseMove(point + delta, RawInputModifiers.LeftMouseButton);
+                    if (marker.IsHitTestVisible)
+                    {
+                        Assert.Equal(start + delta, Position());
+                        var line = Assert.Single(canvas.Children.OfType<Avalonia.Controls.Shapes.Path>());
+                        var movedMarker = Marker();
+                        var endpoint = new Point(Canvas.GetLeft(movedMarker) + movedMarker.Width + 1,
+                            Canvas.GetTop(movedMarker) + movedMarker.Height / 2);
+                        Assert.True(line.Data.StrokeContains(new Avalonia.Media.Pen(Avalonia.Media.Brushes.White, 4), endpoint));
+                    }
+                    window.MouseUp(point + delta, MouseButton.Left, RawInputModifiers.None);
+                    window.UpdateLayout();
+                }
+
+                var initial = Position();
+                Assert.False(Marker().IsHitTestVisible);
+                Drag(new Vector(50, 30));
+                Assert.Equal(initial, Position());
+                Assert.Null(root.EventGraph.GetNode("child/private"));
+
+                root.EventGraph.Groups[0].ContentLocked = false;
+                Refresh();
+                Assert.True(Marker().IsHitTestVisible);
+                var delta = new Vector(50, 30);
+                Drag(delta);
+                Assert.Equal(initial + delta, Position());
+                Assert.Equal(50, root.EventGraph.GetNode("child/private").HiddenMarkerX);
+                Assert.Equal(30, root.EventGraph.GetNode("child/private").HiddenMarkerY);
+                Refresh();
+                Assert.Equal(initial + delta, Position());
+                Assert.True(history.Undo());
+                Assert.Equal(initial, Position());
+                Assert.True(history.Redo());
+                Assert.Equal(initial + delta, Position());
+
+                window.UpdateLayout();
+                var marker = Marker();
+                var point = marker.TranslatePoint(new Point(marker.Width / 2, marker.Height / 2), window).Value;
+                IPointer pointer = null;
+                EventHandler<PointerPressedEventArgs> pressed = (_, e) => pointer = e.Pointer;
+                window.MouseMove(point, RawInputModifiers.None);
+                window.AddHandler(InputElement.PointerPressedEvent, pressed, Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
+                window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+                window.RemoveHandler(InputElement.PointerPressedEvent, pressed);
+                window.MouseMove(point + new Vector(30, 20), RawInputModifiers.LeftMouseButton);
+                Assert.Equal(initial + delta + new Vector(30, 20), Position());
+                Assert.NotNull(pointer);
+                pointer.Capture(null);
+                window.MouseUp(point + new Vector(30, 20), MouseButton.Left, RawInputModifiers.None);
+                Assert.Equal(initial + delta, Position());
+
+                typeof(GraphPanel).GetMethod("MoveNode", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(panel, new object[] { "child", new Vector(20, 15) });
+                typeof(GraphPanel).GetMethod("DrawEdges", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(panel, new object[] { null });
+                Assert.Equal(initial + delta + new Vector(20, 15), Position());
+
+                hidden.Public = true;
+                Refresh();
+                Assert.DoesNotContain(canvas.Children.OfType<Border>(), box => Equals(box.Tag, "Hidden node marker"));
+                hidden.Public = false;
+                Refresh();
+                Assert.Equal(initial + delta, Position());
+
+                root.ReadOnly = true;
+                Refresh();
+                Assert.False(Marker().IsHitTestVisible);
+                Drag(new Vector(50, 30));
+                Assert.Equal(initial + delta, Position());
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    [Fact]
+    public async Task AddedChildImportsLayoutAndShowsInheritedConnectionsReadOnly()
+    {
+        await AvaloniaTestSession.Run(() =>
+        {
+            var project = ComponentCreationTests.MakeProject();
+            var root = Definition("Root", runtimeBase: typeof(SignalGraphEntity));
+            Component Child(string id)
+            {
+                var child = Definition("Child", runtimeBase: typeof(SignalGraphEntity));
+                WithID(child, id);
+                var visible = Definition("Visible", runtimeBase: typeof(SignalGraphEntity));
+                var hidden = Definition("Hidden", runtimeBase: typeof(SignalGraphEntity));
+                WithID(visible, "visible");
+                WithID(hidden, "hidden");
+                visible.Public = true;
+                foreach (var node in new[] { visible, hidden })
+                {
+                    child.Children.Add(node);
+                    child.DefinitionChildren.Add(node);
+                    typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(node, child);
+                }
+                child.EventGraph.Nodes.Add(new EventGraphNode { Key = "", X = 40, Y = 80, Width = 260, ConnectedEventsOnly = true });
+                child.EventGraph.Nodes.Add(new EventGraphNode { Key = "visible", X = 400, Y = 300, ConnectedEventsOnly = true });
+                child.EventGraph.Groups.Add(new EventGraphGroup
+                {
+                    Id = "inside", Name = "Inside", X = 380, Y = 250, Width = 350, Height = 400,
+                    Nodes = new List<string> { "visible" }
+                });
+                var ping = typeof(EventSystemTests.Ping).FullName;
+                child.EventGraph.Connections.Add(new EventConnection
+                {
+                    Source = "", Signal = "Pulse", EventType = ping, Target = "visible", Input = "Receive"
+                });
+                child.EventGraph.Connections.Add(new EventConnection
+                {
+                    Source = "visible", Signal = "Pulse", EventType = ping, Target = "", Handler = "OnChild"
+                });
+                child.EventGraph.Connections.Add(new EventConnection
+                {
+                    Source = "hidden", Signal = "Pulse", EventType = ping, Target = "", Handler = "OnHidden"
+                });
+                child.EventGraph.Connections.Add(new EventConnection
+                {
+                    Source = "", Signal = "Pulse", EventType = ping, Target = "hidden", Input = "Receive"
+                });
+                return child;
+            }
+
+            var hooks = (IHookModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.HookModel", true));
+            var history = (ICommandHistoryModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.CommandHistoryModel", true));
+            var componentModel = (IComponentModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.ComponentModel", true));
+            var selection = Proxy<INodeSelectionModel>((method, _) => method.Name switch
+            {
+                "get_Project" => project, "get_OpenedComponent" => root, _ => null
+            });
+            var saves = 0;
+            var definition = Child("definition");
+            var useDefinition = false;
+            var resources = Proxy<IResourceModel>((method, _) =>
+            {
+                var service = method.GetGenericArguments()[0];
+                if (service == typeof(IHookModel)) return hooks;
+                if (service == typeof(INodeSelectionModel)) return selection;
+                if (service == typeof(ICommandHistoryModel)) return history;
+                if (service == typeof(IComponentProvider)) return Proxy<IComponentProvider>((call, args) =>
+                {
+                    if (call.Name == "Save") saves++;
+                    if (call.Name == "Load" && useDefinition && Equals(args[1], definition.FullName)) return definition;
+                    return null;
+                });
+                if (service == typeof(IProjectModel)) return Proxy<IProjectModel>((_, _) => null);
+                if (service == typeof(IUINotifyModel)) return Proxy<IUINotifyModel>((_, _) => null);
+                if (service == typeof(ILogModel)) return Proxy<ILogModel>((_, _) => null);
+                if (service == typeof(IIconModel)) return Proxy<IIconModel>((_, _) => null);
+                throw new InvalidOperationException(service.Name);
+            });
+            componentModel.Init(resources);
+            using var panel = new GraphPanel(project, resources);
+            var window = new Window { Width = 1300, Height = 800, Content = panel };
+            window.Show();
+            window.UpdateLayout();
+            try
+            {
+                var child = Child("first");
+                componentModel.AddExisting(project, root, child);
+                var group = Assert.Single(root.EventGraph.Groups, item => item.ImportedComponentKey == "first");
+                var nestedGroup = Assert.Single(root.EventGraph.Groups, item => item.Name == "Inside");
+                Assert.Equal(child.Name, group.Name);
+                Assert.Contains("first", group.Nodes);
+                Assert.Equal(group.Id, nestedGroup.ParentGroupId);
+                Assert.Equal(new[] { "first/visible" }, nestedGroup.Nodes);
+                Assert.DoesNotContain("first/hidden", root.EventGraph.Nodes.Select(node => node.Key));
+                var self = root.EventGraph.GetNode("first");
+                var visible = root.EventGraph.GetNode("first/visible");
+                Assert.Equal(360, visible.X.Value - self.X.Value);
+                Assert.Equal(220, visible.Y.Value - self.Y.Value);
+                Assert.Equal(260, self.Width);
+                Assert.Equal(4, child.EventGraph.Connections.Count);
+                Assert.Empty(root.EventGraph.Connections);
+                Assert.True(saves >= 2);
+
+                var canvas = panel.FindControl<Canvas>("GraphCanvas");
+                Border Box(string key) => canvas.Children.OfType<Border>().Single(box => Equals(box.Tag, key));
+                Border GroupBox(string id) => canvas.Children.OfType<Border>()
+                    .Single(box => box.Tag is EventGraphGroup item && item.Id == id);
+                bool ResizeEnabled(Border box, string tag) => box.GetVisualDescendants().OfType<Border>()
+                    .Single(border => Equals(border.Tag, tag)).IsEnabled;
+                Assert.True(group.ContentLocked);
+                Assert.False(nestedGroup.ContentLocked);
+                Assert.False(ResizeEnabled(Box("first"), "Resize node"));
+                Assert.False(ResizeEnabled(GroupBox(nestedGroup.Id), "Resize group"));
+                Assert.True(ResizeEnabled(Box("first/visible"), "Resize node"));
+                GroupBox(group.Id).GetVisualDescendants().OfType<Button>()
+                    .Single(button => Equals(button.Tag, "Toggle group content lock"))
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Assert.False(root.EventGraph.Groups.Single(item => item.Id == group.Id).ContentLocked);
+                Assert.True(ResizeEnabled(Box("first"), "Resize node"));
+                Assert.True(ResizeEnabled(GroupBox(nestedGroup.Id), "Resize group"));
+                Assert.True(history.Undo());
+                Assert.True(root.EventGraph.Groups.Single(item => item.Id == group.Id).ContentLocked);
+                var inheritedLines = canvas.Children.OfType<Avalonia.Controls.Shapes.Path>()
+                    .Count(line => line.StrokeDashArray?.Count > 0);
+                Assert.Equal(4, inheritedLines);
+                Assert.Single(canvas.Children.OfType<Border>(), box => Equals(box.Tag, "Hidden node marker"));
+                var handler = Box("first").GetVisualDescendants().OfType<TextBlock>()
+                    .Single(port => port.Tag is EventConnection edge && edge.Handler == "OnChild");
+                Assert.Contains("inherited", handler.Text);
+                var disconnectHandler = Assert.Single(handler.ContextMenu.Items.OfType<MenuItem>());
+                Assert.False(disconnectHandler.IsEnabled);
+                disconnectHandler.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.Equal(4, child.EventGraph.Connections.Count);
+                var hiddenHandler = Box("first").GetVisualDescendants().OfType<TextBlock>()
+                    .Single(port => port.Tag is EventConnection edge && edge.Handler == "OnHidden");
+                Assert.False(Assert.Single(hiddenHandler.ContextMenu.Items.OfType<MenuItem>()).IsEnabled);
+
+                var input = Box("first/visible").GetVisualDescendants().OfType<TextBlock>()
+                    .Single(port => port.Tag is EventInputDefinition definition && definition.Name == "Receive");
+                Assert.Contains(Box("first").GetVisualDescendants().OfType<TextBlock>(), port => Equals(port.Tag, "Pulse"));
+                Assert.Contains(Box("first/visible").GetVisualDescendants().OfType<TextBlock>(), port => Equals(port.Tag, "Pulse"));
+                Assert.False(Assert.Single(input.ContextMenu.Items.OfType<MenuItem>()).IsEnabled);
+                var connect = typeof(GraphPanel).GetMethod("Connect", BindingFlags.Instance | BindingFlags.NonPublic);
+                connect.Invoke(panel, new object[] { "first", "Pulse:" + typeof(EventSystemTests.Ping).FullName, "first/visible", "Receive" });
+                Assert.Single(root.EventGraph.Connections);
+                input = Box("first/visible").GetVisualDescendants().OfType<TextBlock>()
+                    .Single(port => port.Tag is EventInputDefinition definition && definition.Name == "Receive");
+                var disconnectInput = Assert.Single(input.ContextMenu.Items.OfType<MenuItem>());
+                Assert.True(disconnectInput.IsEnabled);
+                disconnectInput.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.Empty(root.EventGraph.Connections);
+                Assert.Equal(4, child.EventGraph.Connections.Count);
+                Assert.Equal(4, canvas.Children.OfType<Avalonia.Controls.Shapes.Path>().Count(line => line.StrokeDashArray?.Count > 0));
+
+                useDefinition = true;
+                definition.EventGraph.Connections.RemoveAt(0);
+                hooks.Shoot(new ComponentIconChangedHook { Project = project, Component = definition });
+                Assert.Equal(3, canvas.Children.OfType<Avalonia.Controls.Shapes.Path>().Count(line => line.StrokeDashArray?.Count > 0));
+                Assert.Equal(4, child.EventGraph.Connections.Count);
+                useDefinition = false;
+                hooks.Shoot(new ComponentIconChangedHook { Project = project, Component = definition });
+
+                var saved = System.Text.Json.JsonSerializer.Deserialize<EventGraph>(
+                    System.Text.Json.JsonSerializer.Serialize(root.EventGraph));
+                Assert.Equal("first", Assert.Single(saved.Groups, item => item.Id == group.Id).ImportedComponentKey);
+                Assert.Equal(self.X, saved.GetNode("first").X);
+                var second = Child("second");
+                componentModel.AddExisting(project, root, second);
+                Assert.Single(root.EventGraph.Groups, item => item.ImportedComponentKey == "second");
+                Assert.NotEqual(root.EventGraph.GetNode("first").X, root.EventGraph.GetNode("second").X);
+                var automatic = Child("automatic");
+                automatic.EventGraph.Nodes.Clear();
+                automatic.EventGraph.Groups.Clear();
+                componentModel.AddExisting(project, root, automatic);
+                Assert.Equal(330, root.EventGraph.GetNode("automatic/visible").X.Value -
+                    root.EventGraph.GetNode("automatic").X.Value);
+                var privateOnly = Child("private-only");
+                privateOnly.Children[0].Public = false;
+                componentModel.AddExisting(project, root, privateOnly);
+                Assert.DoesNotContain(root.EventGraph.Groups, item => item.ImportedComponentKey == "private-only");
+
+                componentModel.Remove(project, child);
+                Assert.DoesNotContain(canvas.Children.OfType<Border>(), box => box.Tag is EventGraphGroup item && item.Id == group.Id);
+                componentModel.AddExisting(project, root, child);
+                Assert.Single(root.EventGraph.Groups, item => item.ImportedComponentKey == "first");
+                Assert.Contains(canvas.Children.OfType<Border>(), box => box.Tag is EventGraphGroup item && item.Id == group.Id);
+                root.EventGraph.Groups.Single(item => item.ImportedComponentKey == "second").Nodes.Remove("second");
+                root.EventGraph.Groups.Single(item => item.Id == group.Id).Nodes.Add("second");
+                componentModel.Remove(project, child);
+                Assert.Contains(canvas.Children.OfType<Border>(), box => box.Tag is EventGraphGroup item && item.Id == group.Id);
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    [Fact]
     public async Task LoadedPublicSignalsAndPermanentGlobalNodeRefreshAnOpenedChild()
     {
         await AvaloniaTestSession.Run(() =>

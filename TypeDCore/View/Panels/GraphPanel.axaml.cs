@@ -40,12 +40,17 @@ public partial class GraphPanel : UserControl, IDisposable
     private readonly Dictionary<(string Key, string Event), Point> _outputs = new();
     private readonly Dictionary<(string Key, string Input), Point> _inputs = new();
     private readonly Dictionary<EventConnection, Point> _handlerInputs = new();
+    private readonly List<EventConnection> _inheritedConnections = new();
     private readonly List<Path> _lines = new();
+    private readonly List<Border> _hiddenMarkers = new();
     private readonly ViewerCamera _camera = new();
     private Component _root;
     private ContextMenu _componentMenu;
     private (string Source, string Event)? _pending;
     private string _dragKey;
+    private string _dragMarkerKey;
+    private string _dragMarkerOwner;
+    private Point _dragMarkerPosition;
     private string _resizeKey;
     private string _dragGroupId;
     private string _resizeGroupId;
@@ -90,6 +95,7 @@ public partial class GraphPanel : UserControl, IDisposable
         _hooks.AddHook<ComponentRemovedHook>(Removed);
         _hooks.AddHook<ComponentMovedHook>(Moved);
         _hooks.AddHook<ComponentRemovedStateChangedHook>(RemovedStateChanged);
+        _hooks.AddHook<ComponentPublicStateChangedHook>(PublicStateChanged);
         _hooks.AddHook<ComponentTreeBuiltHook>(TreeBuilt);
         _hooks.AddHook<PropertyChangedHook>(NodePropertyChanged);
         _hooks.AddHook<ComponentIconChangedHook>(IconChanged);
@@ -111,6 +117,7 @@ public partial class GraphPanel : UserControl, IDisposable
         _hooks.RemoveHook<ComponentRemovedHook>(Removed);
         _hooks.RemoveHook<ComponentMovedHook>(Moved);
         _hooks.RemoveHook<ComponentRemovedStateChangedHook>(RemovedStateChanged);
+        _hooks.RemoveHook<ComponentPublicStateChangedHook>(PublicStateChanged);
         _hooks.RemoveHook<ComponentTreeBuiltHook>(TreeBuilt);
         _hooks.RemoveHook<PropertyChangedHook>(NodePropertyChanged);
         _hooks.RemoveHook<ComponentIconChangedHook>(IconChanged);
@@ -140,11 +147,30 @@ public partial class GraphPanel : UserControl, IDisposable
             OnUI(() => { _root = null; Refresh(); });
     }
 
-    private void Added(ComponentAddedHook hook) => Changed(hook.Parent);
+    private void Added(ComponentAddedHook hook)
+    {
+        for (var current = hook.Parent; current != null; current = current.ParentComponent)
+            if (ReferenceEquals(current, _root))
+            {
+                OnUI(() =>
+                {
+                    if (ReferenceEquals(hook.Child.ParentComponent, hook.Parent))
+                        ImportChildLayout(hook.Child);
+                    Refresh();
+                });
+                return;
+            }
+    }
     private void Removed(ComponentRemovedHook hook) => Changed(hook.Parent);
     private void Moved(ComponentMovedHook hook) => Changed(hook.Parent);
     private void RemovedStateChanged(ComponentRemovedStateChangedHook hook) => Changed(hook.Parent);
-    private void GraphChanged(EventGraphChangedHook hook) => Changed(hook.Component);
+    private void PublicStateChanged(ComponentPublicStateChangedHook hook) => Changed(hook.Parent);
+    private void GraphChanged(EventGraphChangedHook hook) => OnUI(() =>
+    {
+        if (_root != null && EventGraphModel.Components(_root)
+            .Any(pair => pair.Component.FullName == hook.Component?.FullName))
+            Refresh();
+    });
     private void NodePropertyChanged(PropertyChangedHook hook)
     {
         if (hook.Property?.Name == "Name") Changed(hook.Component);
@@ -180,6 +206,8 @@ public partial class GraphPanel : UserControl, IDisposable
         _componentMenu?.Close();
         _pending = null;
         _dragKey = null;
+        _dragMarkerKey = null;
+        _dragMarkerOwner = null;
         _resizeKey = null;
         _dragGroupId = null;
         _resizeGroupId = null;
@@ -190,7 +218,9 @@ public partial class GraphPanel : UserControl, IDisposable
         _outputs.Clear();
         _inputs.Clear();
         _handlerInputs.Clear();
+        _inheritedConnections.Clear();
         _lines.Clear();
+        _hiddenMarkers.Clear();
         ValidationMessage.Text = "";
         var supported = _root?.Template?.Code is EventComponentCode;
         GraphCanvas.IsEnabled = supported;
@@ -204,18 +234,21 @@ public partial class GraphPanel : UserControl, IDisposable
         if (_root.ReadOnly) ValidationMessage.Text = "This component is read only.";
         try { EventGraphModel.Validate(_root, _project); }
         catch (InvalidOperationException exception) { ValidationMessage.Text = exception.Message + " Remove or repair the connection to regenerate code."; }
-        foreach (var group in _root.EventGraph.Groups.OrderBy(GroupDepth))
+        var components = EventGraphModel.Components(_root).ToList();
+        _inheritedConnections.AddRange(InheritedConnections(_root, components));
+        foreach (var group in _root.EventGraph.Groups.Where(IsGroupAvailable).OrderBy(GroupDepth))
         {
             BuildGroup(group);
             if (CollapsedAncestor(group) is { } collapsed)
                 foreach (var key in group.Nodes) _collapsedNodes[key] = collapsed.Id;
         }
-        var nodes = EventGraphModel.Components(_root)
+        var nodes = components.Where(pair => IsVisibleFromRoot(pair.Component))
             .Select(pair => new Node(pair.Key, pair.Key.Length == 0 ? pair.Component.Name + " (self)"
                 : pair.Component.Name + " : " + pair.Component.ClassName + " (" + pair.Key + ")", pair.Component)).ToList();
         nodes.Add(new Node(EventGraph.GlobalKey, "Global", null));
         // Keep broken endpoints visible so connections remain inspectable and removable after a tree edit.
-        foreach (var key in _root.EventGraph.Connections.SelectMany(edge => new[] { edge.Source, edge.Target }).Distinct())
+        foreach (var key in _root.EventGraph.Connections.SelectMany(edge => new[] { edge.Source, edge.Target })
+                     .Where(key => !IsHiddenEndpoint(key)).Distinct())
             if (nodes.All(node => node.Key != key)) nodes.Add(new Node(key, Display(key) + " (missing)", null));
         var ports = nodes.ToDictionary(node => node.Key, node => VisibleSignals(node.Key));
         var inputs = nodes.ToDictionary(node => node.Key, node => VisibleInputs(node.Key));
@@ -232,13 +265,193 @@ public partial class GraphPanel : UserControl, IDisposable
         DrawEdges();
     }
 
+    private bool IsHiddenEndpoint(string key)
+    {
+        if (string.IsNullOrEmpty(key) || key == EventGraph.GlobalKey) return false;
+        var component = _root;
+        foreach (var id in key.Split('/'))
+        {
+            component = component.Children.FirstOrDefault(child => child.ID == id);
+            if (component == null) return false;
+            if (!IsVisibleFromRoot(component)) return true;
+        }
+        return false;
+    }
+
+    private bool IsVisibleFromRoot(Component component) => IsVisibleFrom(component, _root);
+
+    private static bool IsVisibleFrom(Component component, Component root)
+    {
+        for (var node = component; node != null && node != root; node = node.ParentComponent)
+            if (node.ParentComponent != root && node.IsInherited && !node.Public)
+                return false;
+        return true;
+    }
+
+    private List<EventConnection> InheritedConnections(Component root, List<(string Key, Component Component)> components)
+    {
+        var result = new List<EventConnection>();
+        var visible = components.Where(pair => IsVisibleFrom(pair.Component, root)).Select(pair => pair.Key).ToHashSet();
+        var available = components.Select(pair => pair.Key).ToHashSet();
+        var definitions = new Dictionary<string, Component>();
+        var provider = _resources.Get<IComponentProvider>();
+        foreach (var pair in components.Where(pair => pair.Key.Length > 0 && visible.Contains(pair.Key)))
+        {
+            if (!definitions.TryGetValue(pair.Component.FullName, out var definition))
+            {
+                definition = provider.Load(_project, pair.Component.FullName) ?? pair.Component;
+                definitions.Add(pair.Component.FullName, definition);
+            }
+            foreach (var connection in definition.EventGraph.Connections)
+            {
+                string Map(string key) => key == EventGraph.GlobalKey ? key : key == "" ? pair.Key : pair.Key + "/" + key;
+                var source = Map(connection.Source);
+                var target = Map(connection.Target);
+                if ((source != EventGraph.GlobalKey && !available.Contains(source)) || !available.Contains(target))
+                    continue;
+                var copy = new EventConnection(connection) { Source = source, Target = target };
+                if (copy.Signal == null)
+                {
+                    try { copy.Signal = EventGraphModel.ResolveSignal(pair.Component, connection, _project).Name; }
+                    catch (InvalidOperationException exception)
+                    {
+                        ValidationMessage.Text = exception.Message;
+                        _resources.Get<ILogModel>().Log(exception.Message);
+                        continue;
+                    }
+                }
+                result.Add(copy);
+            }
+        }
+        return result;
+    }
+
+    private void ImportChildLayout(Component child)
+    {
+        if (_root == null || _root.ReadOnly || _root.Template?.Code is not EventComponentCode ||
+            !IsVisibleFromRoot(child))
+            return;
+
+        var rootComponents = EventGraphModel.Components(_root).ToList();
+        var childKey = rootComponents.FirstOrDefault(pair => ReferenceEquals(pair.Component, child)).Key;
+        if (string.IsNullOrEmpty(childKey) ||
+            _root.EventGraph.Groups.Any(group => group.ImportedComponentKey == childKey) ||
+            _root.EventGraph.GetNode(childKey) != null)
+            return;
+
+        var sourceComponents = EventGraphModel.Components(child)
+            .Where(pair => IsVisibleFrom(pair.Component, child)).ToList();
+        var included = sourceComponents.Where(pair => IsVisibleFromRoot(pair.Component)).ToList();
+        if (included.Count <= 1) return;
+
+        var sourceGraph = child.EventGraph;
+        var sourceConnections = sourceGraph.Connections.Concat(InheritedConnections(child, sourceComponents)).ToList();
+        var keys = sourceComponents.Select(pair => pair.Key).Append(EventGraph.GlobalKey).ToList();
+        var measurements = new Dictionary<string, (double Width, double Height)>();
+        var maxRows = 0;
+        foreach (var key in keys)
+        {
+            try
+            {
+                var signals = EventGraphModel.Signals(child, key, _project);
+                var inputs = EventGraphModel.Inputs(child, key, _project);
+                var connectedOnly = sourceGraph.GetNode(key)?.ConnectedEventsOnly == true;
+                var signalCount = signals.Count(signal => !connectedOnly || sourceConnections.Any(edge =>
+                    edge.Source == key && edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName));
+                var inputCount = inputs.Count(input => !connectedOnly || sourceConnections.Any(edge =>
+                    edge.Target == key && edge.Input == input.Name));
+                var handlers = sourceConnections.Count(edge => edge.Target == key && edge.Input == null);
+                var rows = Math.Max(signalCount, inputCount + handlers);
+                maxRows = Math.Max(maxRows, rows);
+                var stored = sourceGraph.GetNode(key);
+                measurements[key] = (Math.Max(MinNodeWidth, stored?.Width ?? NodeWidth),
+                    Math.Max(66 + 28 * rows + ResizeGripSize, stored?.Height ?? 0));
+            }
+            catch (InvalidOperationException exception)
+            {
+                ValidationMessage.Text = exception.Message;
+                _resources.Get<ILogModel>().Log("Could not import the child graph layout: " + exception.Message);
+                return;
+            }
+        }
+
+        var rowHeight = Math.Max(250, 120 + 28 * maxRows);
+        var positions = new Dictionary<string, Point>();
+        foreach (var pair in included)
+        {
+            var index = keys.IndexOf(pair.Key);
+            var stored = sourceGraph.GetNode(pair.Key);
+            positions[pair.Key] = new Point(stored?.X ?? 30 + index % 3 * 330,
+                stored?.Y ?? 30 + index / 3 * rowHeight);
+        }
+
+        var includedKeys = positions.Keys.ToHashSet();
+        var groups = sourceGraph.Groups.Where(group => group.Nodes.Any(includedKeys.Contains)).ToList();
+        for (var index = 0; index < groups.Count; index++)
+        {
+            var parent = sourceGraph.Groups.FirstOrDefault(group => group.Id == groups[index].ParentGroupId);
+            if (parent != null && !groups.Contains(parent)) groups.Add(parent);
+        }
+        var minX = positions.Min(pair => pair.Value.X);
+        var minY = positions.Min(pair => pair.Value.Y);
+        var maxX = positions.Max(pair => pair.Value.X + measurements[pair.Key].Width);
+        var maxY = positions.Max(pair => pair.Value.Y + measurements[pair.Key].Height);
+        foreach (var group in groups)
+        {
+            minX = Math.Min(minX, group.X);
+            minY = Math.Min(minY, group.Y);
+            maxX = Math.Max(maxX, group.X + Math.Max(MinGroupWidth, group.Width));
+            maxY = Math.Max(maxY, group.Y + Math.Max(MinGroupHeight, group.Height));
+        }
+
+        var right = _boxes.Values.Concat(_groupBoxes.Values)
+            .Select(box => Canvas.GetLeft(box) + box.Width).DefaultIfEmpty(-30).Max();
+        var groupX = right + 60;
+        const double groupY = 30;
+        var shift = new Vector(groupX + 20 - minX, groupY + GroupHeaderHeight + 20 - minY);
+        string Map(string key) => key == "" ? childKey : childKey + "/" + key;
+        var ids = groups.ToDictionary(group => group.Id, _ => Guid.NewGuid().ToString("N"));
+        var wrapper = new EventGraphGroup
+        {
+            ImportedComponentKey = childKey, Name = child.Name, ContentLocked = true,
+            X = groupX, Y = groupY, Width = Math.Max(MinGroupWidth, maxX - minX + 40),
+            Height = Math.Max(MinGroupHeight, maxY - minY + GroupHeaderHeight + 40)
+        };
+        var grouped = groups.SelectMany(group => group.Nodes).ToHashSet();
+        wrapper.Nodes.AddRange(includedKeys.Where(key => !grouped.Contains(key)).Select(Map));
+        _root.EventGraph.Groups.Add(wrapper);
+        foreach (var group in groups)
+        {
+            var copy = new EventGraphGroup(group)
+            {
+                Id = ids[group.Id],
+                ParentGroupId = group.ParentGroupId != null && ids.TryGetValue(group.ParentGroupId, out var parentId)
+                    ? parentId : wrapper.Id,
+                ImportedComponentKey = group.ImportedComponentKey == null ? null : Map(group.ImportedComponentKey),
+                X = group.X + shift.X, Y = group.Y + shift.Y,
+                Nodes = group.Nodes.Where(includedKeys.Contains).Select(Map).ToList()
+            };
+            _root.EventGraph.Groups.Add(copy);
+        }
+        foreach (var pair in included)
+        {
+            var stored = sourceGraph.GetNode(pair.Key);
+            var copy = stored == null ? new EventGraphNode() : new EventGraphNode(stored);
+            copy.Key = Map(pair.Key);
+            copy.X = positions[pair.Key].X + shift.X;
+            copy.Y = positions[pair.Key].Y + shift.Y;
+            _root.EventGraph.Nodes.Add(copy);
+        }
+        _resources.Get<IComponentProvider>().Save(_project, _root);
+    }
+
     private List<EventSignalDefinition> VisibleSignals(string key)
     {
         try
         {
             var signals = EventGraphModel.Signals(_root, key, _project);
             return (_root.EventGraph.GetNode(key)?.ConnectedEventsOnly == true
-                ? signals.Where(signal => _root.EventGraph.Connections.Any(edge => edge.Source == key &&
+                ? signals.Where(signal => AllConnections().Any(edge => edge.Source == key &&
                     edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName))
                 : signals).ToList();
         }
@@ -255,7 +468,7 @@ public partial class GraphPanel : UserControl, IDisposable
         {
             var inputs = EventGraphModel.Inputs(_root, key, _project);
             return (_root.EventGraph.GetNode(key)?.ConnectedEventsOnly == true
-                ? inputs.Where(input => _root.EventGraph.Connections.Any(edge => edge.Target == key && edge.Input == input.Name))
+                ? inputs.Where(input => AllConnections().Any(edge => edge.Target == key && edge.Input == input.Name))
                 : inputs).ToList();
         }
         catch (InvalidOperationException exception)
@@ -265,7 +478,9 @@ public partial class GraphPanel : UserControl, IDisposable
         }
     }
 
-    private List<EventConnection> HandlerConnections(string key) => _root.EventGraph.Connections
+    private IEnumerable<EventConnection> AllConnections() => _root.EventGraph.Connections.Concat(_inheritedConnections);
+
+    private List<EventConnection> HandlerConnections(string key) => AllConnections()
         .Where(edge => edge.Target == key && edge.Input == null).ToList();
 
     private void AddGroup_Click(object sender, RoutedEventArgs e)
@@ -277,6 +492,38 @@ public partial class GraphPanel : UserControl, IDisposable
 
     private EventGraphGroup ParentGroup(EventGraphGroup group) =>
         _root.EventGraph.Groups.FirstOrDefault(candidate => candidate.Id == group.ParentGroupId);
+
+    private bool IsGroupAvailable(EventGraphGroup group)
+    {
+        var visited = new HashSet<string>();
+        for (var current = group; current != null && visited.Add(current.Id); current = ParentGroup(current))
+        {
+            if (current.ImportedComponentKey == null) continue;
+            var component = EventGraphModel.FindComponent(_root, current.ImportedComponentKey);
+            if ((component == null || !IsVisibleFromRoot(component)) && !GroupHasVisibleNodes(current)) return false;
+        }
+        return true;
+    }
+
+    private bool GroupHasVisibleNodes(EventGraphGroup group)
+    {
+        var pending = new Stack<EventGraphGroup>();
+        var visited = new HashSet<string>();
+        pending.Push(group);
+        while (pending.TryPop(out var current))
+        {
+            if (!visited.Add(current.Id)) continue;
+            foreach (var key in current.Nodes)
+            {
+                if (key == EventGraph.GlobalKey) return true;
+                var component = EventGraphModel.FindComponent(_root, key);
+                if (component != null && IsVisibleFromRoot(component)) return true;
+            }
+            foreach (var child in _root.EventGraph.Groups.Where(item => item.ParentGroupId == current.Id))
+                pending.Push(child);
+        }
+        return false;
+    }
 
     private int GroupDepth(EventGraphGroup group)
     {
@@ -637,25 +884,33 @@ public partial class GraphPanel : UserControl, IDisposable
                 Header = "Disconnect input", IsEnabled = !_root.ReadOnly &&
                     _root.EventGraph.Connections.Any(edge => edge.Target == node.Key && edge.Input == input.Name)
             };
-            remove.Click += (_, _) => Change("Disconnect input", graph =>
-                graph.Connections.RemoveAll(edge => edge.Target == node.Key && edge.Input == input.Name));
+            remove.Click += (_, _) =>
+            {
+                if (!_root.EventGraph.Connections.Any(edge => edge.Target == node.Key && edge.Input == input.Name)) return;
+                Change("Disconnect input", graph =>
+                    graph.Connections.RemoveAll(edge => edge.Target == node.Key && edge.Input == input.Name));
+            };
+            if (_inheritedConnections.Any(edge => edge.Target == node.Key && edge.Input == input.Name))
+                ToolTip.SetTip(remove, "Inherited connections are read-only; only connections owned by this graph can be disconnected.");
             port.ContextMenu = CreateContextMenu(port, remove);
             inputPorts.Children.Add(port);
         }
         for (var index = 0; index < handlers.Count; index++)
         {
             var handler = handlers[index];
+            var inherited = _inheritedConnections.Contains(handler);
             var port = new TextBlock
             {
-                Tag = handler, Text = "> " + handler.Handler, Height = 28, Padding = new Thickness(6),
+                Tag = handler, Text = "> " + handler.Handler + (inherited ? " (inherited)" : ""), Height = 28, Padding = new Thickness(6),
                 Foreground = Brushes.LightGreen, Background = Brushes.Transparent,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
-            ToolTip.SetTip(port, handler.Handler);
+            ToolTip.SetTip(port, inherited ? handler.Handler + " (inherited connection; read-only)" : handler.Handler);
             _handlerInputs[handler] = position + new Vector(0, 78 + (inputs.Count + index) * 28);
-            var remove = new MenuItem { Header = "Disconnect handler", IsEnabled = !_root.ReadOnly };
+            var remove = new MenuItem { Header = "Disconnect handler", IsEnabled = !_root.ReadOnly && !inherited };
             remove.Click += (_, _) =>
             {
+                if (inherited) return;
                 var connectionIndex = _root.EventGraph.Connections.IndexOf(handler);
                 if (connectionIndex < 0)
                 {
@@ -694,11 +949,16 @@ public partial class GraphPanel : UserControl, IDisposable
                 IsEnabled = !_root.ReadOnly && _root.EventGraph.Connections.Any(edge => edge.Source == node.Key &&
                     edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName)
             };
-            remove.Click += (_, _) => Change("Disconnect event", graph =>
+            if (_inheritedConnections.Any(edge => edge.Source == node.Key && edge.Signal == signal.Name &&
+                edge.EventType == signal.EventType.FullName))
+                ToolTip.SetTip(remove, "Inherited connections are read-only; only connections owned by this graph can be disconnected.");
+            remove.Click += (_, _) =>
             {
-                graph.Connections.RemoveAll(edge => edge.Source == node.Key &&
-                    edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName);
-            });
+                if (!_root.EventGraph.Connections.Any(edge => edge.Source == node.Key &&
+                    edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName)) return;
+                Change("Disconnect event", graph => graph.Connections.RemoveAll(edge => edge.Source == node.Key &&
+                    edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName));
+            };
             port.ContextMenu = CreateContextMenu(port, remove);
             outputPorts.Children.Add(port);
         }
@@ -901,7 +1161,8 @@ public partial class GraphPanel : UserControl, IDisposable
     private void Viewport_Pressed(object sender, PointerPressedEventArgs e)
     {
         if (e.GetCurrentPoint(GraphViewport).Properties.PointerUpdateKind != PointerUpdateKind.MiddleButtonPressed ||
-            _dragKey != null || _resizeKey != null || _dragGroupId != null || _resizeGroupId != null || _pending != null) return;
+            _dragKey != null || _dragMarkerKey != null || _resizeKey != null || _dragGroupId != null ||
+            _resizeGroupId != null || _pending != null) return;
         _panning = true;
         _panLastPosition = e.GetPosition(GraphViewport);
         e.Pointer.Capture(GraphViewport);
@@ -921,7 +1182,8 @@ public partial class GraphPanel : UserControl, IDisposable
     private void Viewport_CaptureLost(object sender, PointerCaptureLostEventArgs e)
     {
         _panning = false;
-        if (_dragKey != null || _resizeKey != null || _dragGroupId != null || _resizeGroupId != null || _pending != null) Refresh();
+        if (_dragKey != null || _dragMarkerKey != null || _resizeKey != null || _dragGroupId != null ||
+            _resizeGroupId != null || _pending != null) Refresh();
     }
 
     private void Canvas_Moved(object sender, PointerEventArgs e)
@@ -971,6 +1233,11 @@ public partial class GraphPanel : UserControl, IDisposable
             MoveNode(_dragKey, shift);
             DrawEdges();
         }
+        else if (_dragMarkerKey != null)
+        {
+            _dragMarkerPosition = _nodeStart + (point - _dragStart);
+            DrawEdges();
+        }
         else if (_pending != null) DrawEdges(point);
     }
 
@@ -996,11 +1263,15 @@ public partial class GraphPanel : UserControl, IDisposable
         }
         if (e.InitialPressMouseButton != MouseButton.Left) return;
         var dragKey = _dragKey;
+        var dragMarkerKey = _dragMarkerKey;
+        var dragMarkerOwner = _dragMarkerOwner;
         var resizeKey = _resizeKey;
         var dragGroupId = _dragGroupId;
         var resizeGroupId = _resizeGroupId;
         var pendingConnection = _pending;
         _dragKey = null;
+        _dragMarkerKey = null;
+        _dragMarkerOwner = null;
         _resizeKey = null;
         _dragGroupId = null;
         _resizeGroupId = null;
@@ -1067,6 +1338,17 @@ public partial class GraphPanel : UserControl, IDisposable
                     if (target != null) graph.Groups.Single(group => group.Id == target.Id).Nodes.Add(key);
                 });
             }
+        }
+        else if (dragMarkerKey != null && _dragMarkerPosition != _nodeStart)
+        {
+            var owner = _boxes[dragMarkerOwner];
+            var offset = _dragMarkerPosition - new Point(Canvas.GetLeft(owner) + owner.Width + 14, Canvas.GetTop(owner) + 38);
+            Change("Move hidden event marker", graph =>
+            {
+                var node = EnsureNode(graph, dragMarkerKey);
+                node.HiddenMarkerX = offset.X;
+                node.HiddenMarkerY = offset.Y;
+            });
         }
         else if (pendingConnection is { } pending)
         {
@@ -1140,18 +1422,90 @@ public partial class GraphPanel : UserControl, IDisposable
     {
         foreach (var line in _lines) GraphCanvas.Children.Remove(line);
         _lines.Clear();
+        foreach (var marker in _hiddenMarkers) GraphCanvas.Children.Remove(marker);
+        _hiddenMarkers.Clear();
         if (_root == null) return;
-        var edges = new List<(Point Start, Point End, string SourceGroup, string TargetGroup)>();
-        foreach (var edge in _root.EventGraph.Connections)
+        var markers = new Dictionary<string, Border>();
+        var markerCounts = new Dictionary<string, int>();
+        string VisibleAncestor(string key)
         {
-            if (_outputs.TryGetValue((edge.Source, edge.Signal + ":" + edge.EventType), out var start) &&
-                (edge.Input == null ? _handlerInputs.TryGetValue(edge, out var end) : _inputs.TryGetValue((edge.Target, edge.Input), out end)))
+            while (key.Length > 0)
             {
-                _collapsedNodes.TryGetValue(edge.Source, out var sourceGroup);
-                _collapsedNodes.TryGetValue(edge.Target, out var targetGroup);
-                if (sourceGroup == null || sourceGroup != targetGroup)
-                    edges.Add((start, end, sourceGroup, targetGroup));
+                var separator = key.LastIndexOf('/');
+                key = separator < 0 ? "" : key.Substring(0, separator);
+                if (_boxes.ContainsKey(key)) return key;
             }
+            return "";
+        }
+        Point MarkerEndpoint(string key, string owner, bool output)
+        {
+            if (!markers.TryGetValue(key, out var marker))
+            {
+                var box = _boxes[owner];
+                markerCounts.TryGetValue(owner, out var index);
+                markerCounts[owner] = index + 1;
+                var stored = _root.EventGraph.GetNode(key);
+                var canMove = !_root.ReadOnly && !IsNodeLayoutLocked(owner);
+                marker = new Border
+                {
+                    Tag = "Hidden node marker", Width = 66, Height = 22,
+                    Background = new SolidColorBrush(Color.Parse("#252A32")),
+                    BorderBrush = Brushes.SlateGray, BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(4), IsHitTestVisible = canMove,
+                    ZIndex = _groupBoxes.Count + 2,
+                    Child = new TextBlock
+                    {
+                        Text = "Hidden", Foreground = Brushes.LightGray,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+                Avalonia.Automation.AutomationProperties.SetName(marker, "Hidden node");
+                if (canMove) ToolTip.SetTip(marker, "Drag to move the hidden node marker.");
+                var position = key == _dragMarkerKey ? _dragMarkerPosition
+                    : new Point(Canvas.GetLeft(box) + box.Width + 14 + (stored?.HiddenMarkerX ?? 0),
+                        Canvas.GetTop(box) + 38 + (stored?.HiddenMarkerY ?? index * 26));
+                Canvas.SetLeft(marker, position.X);
+                Canvas.SetTop(marker, position.Y);
+                marker.PointerPressed += (_, e) =>
+                {
+                    if (!canMove || _panning || !e.GetCurrentPoint(GraphCanvas).Properties.IsLeftButtonPressed) return;
+                    _dragMarkerKey = key;
+                    _dragMarkerOwner = owner;
+                    _dragStart = e.GetPosition(GraphCanvas);
+                    _nodeStart = new Point(Canvas.GetLeft(marker), Canvas.GetTop(marker));
+                    _dragMarkerPosition = _nodeStart;
+                    e.Pointer.Capture(GraphViewport);
+                    e.Handled = true;
+                };
+                GraphCanvas.Children.Add(marker);
+                _hiddenMarkers.Add(marker);
+                markers.Add(key, marker);
+            }
+            return new Point(Canvas.GetLeft(marker) + (output ? marker.Width : 0),
+                Canvas.GetTop(marker) + marker.Height / 2);
+        }
+        var edges = new List<(Point Start, Point End, string SourceGroup, string TargetGroup, bool Inherited)>();
+        foreach (var edge in AllConnections())
+        {
+            var hiddenSource = IsHiddenEndpoint(edge.Source);
+            var hiddenTarget = IsHiddenEndpoint(edge.Target);
+            var start = default(Point);
+            var end = default(Point);
+            if (!hiddenSource && !_outputs.TryGetValue((edge.Source, edge.Signal + ":" + edge.EventType), out start))
+                continue;
+            if (!hiddenTarget && !(edge.Input == null
+                    ? _handlerInputs.TryGetValue(edge, out end)
+                    : _inputs.TryGetValue((edge.Target, edge.Input), out end)))
+                continue;
+            var sourceOwner = hiddenSource ? VisibleAncestor(edge.Source) : edge.Source;
+            var targetOwner = hiddenTarget ? VisibleAncestor(edge.Target) : edge.Target;
+            _collapsedNodes.TryGetValue(sourceOwner, out var sourceGroup);
+            _collapsedNodes.TryGetValue(targetOwner, out var targetGroup);
+            if (sourceGroup != null && sourceGroup == targetGroup) continue;
+            if (hiddenSource && sourceGroup == null) start = MarkerEndpoint(edge.Source, sourceOwner, true);
+            if (hiddenTarget && targetGroup == null) end = MarkerEndpoint(edge.Target, targetOwner, false);
+            edges.Add((start, end, sourceGroup, targetGroup, _inheritedConnections.Contains(edge)));
         }
         var outgoingCounts = edges.Where(edge => edge.SourceGroup != null).GroupBy(edge => edge.SourceGroup)
             .ToDictionary(group => group.Key, group => group.Count());
@@ -1175,7 +1529,7 @@ public partial class GraphPanel : UserControl, IDisposable
                 end = GroupEndpoint(edge.TargetGroup, false, index, incomingCounts[edge.TargetGroup]);
                 incomingIndices[edge.TargetGroup] = index + 1;
             }
-            DrawLine(start, end);
+            DrawLine(start, end, edge.Inherited);
         }
         if (preview.HasValue && _pending is { } pending && _outputs.TryGetValue((pending.Source, pending.Event), out var output))
             DrawLine(output, preview.Value);
@@ -1188,7 +1542,7 @@ public partial class GraphPanel : UserControl, IDisposable
             Canvas.GetTop(box) + box.Height * (index + 1) / (count + 1));
     }
 
-    private void DrawLine(Point start, Point end)
+    private void DrawLine(Point start, Point end, bool inherited = false)
     {
         var curve = new StreamGeometry();
         using (var context = curve.Open())
@@ -1203,6 +1557,7 @@ public partial class GraphPanel : UserControl, IDisposable
             Data = curve, Stroke = Brushes.LightSkyBlue, StrokeThickness = 2,
             IsHitTestVisible = false, ZIndex = _groupBoxes.Count
         };
+        if (inherited) line.StrokeDashArray = new Avalonia.Collections.AvaloniaList<double> { 4, 3 };
         _lines.Add(line);
         GraphCanvas.Children.Insert(_groupBoxes.Count, line);
     }

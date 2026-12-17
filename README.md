@@ -95,8 +95,8 @@ private, inherited, and unmarked properties.
 ### Editor event graph
 
 Open **View > Panels > Graph**, then open or focus an Entity, Scene,
-Drawable, or EntityData component. The graph shows the component and all of its
-descendants (a Scene therefore shows its entire component tree).
+Drawable, or EntityData component. The graph shows the component, its direct
+children, and accessible descendants of child instances.
 
 - Node titles show the component icon and name first, with its type and ID
   path afterward. Each node lists only its public, inherited `EventSignal<T>`
@@ -153,6 +153,18 @@ descendants (a Scene therefore shows its entire component tree).
 - Drag a component definition from the Component Browser onto a graph node to add
   it as that node's child, or onto the background to add it to the opened component.
   Drops use the normal add-child command, child filters, and undo/redo.
+- Adding a child with visible children creates a group containing the child and
+  its exposed descendants, initially arranged like the child's own graph. The
+  group starts locked; unlock it to edit its layout independently. The child's own connections
+  are shown as dashed, read-only lines; new connections belong to the opened
+  component, and disconnecting a port only removes its connections.
+- Connections to inaccessible descendants end at an anonymous **Hidden**
+  marker beside their nearest visible ancestor. Drag a marker to reposition it;
+  its saved position moves with that ancestor and supports undo/redo. A marker
+  cannot be moved while its ancestor's group is locked. Inherited connections
+  remain dashed and read-only.
+  When the ancestor's group is collapsed, its external connections attach to
+  the group instead.
 
 Connections store the signal property name, payload type, and named target input in the component
 JSON's `EventGraph`, alongside the layout. Legacy type-only connections are
