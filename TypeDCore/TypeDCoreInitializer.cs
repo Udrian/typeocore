@@ -190,7 +190,7 @@ namespace TypeDCore
             DataPanel = new DataPanel(project, Resources, EntityDataTemplates);
             PanelModel.AttachPanel("typed_data", "Data", DataPanel, Alignment.Bottom);
             GraphPanel = new GraphPanel(project, Resources);
-            PanelModel.AttachPanel("typed_graph", "Graph", GraphPanel, Alignment.Bottom);
+            PanelModel.AttachPanel("typed_graph", "Graph", GraphPanel, Alignment.Unset);
 
             // Data
             ComponentProvider.AddBaseTypeComponent(CoreComponent.EntityComponent());

@@ -48,7 +48,6 @@ namespace TypeDCore.ViewModel.Panels
         IPropertyEditorModel PropertyEditorModel { get; set; }
         ViewerCamera AttachedCamera { get; set; }
         bool HooksAttached { get; set; }
-        bool Reopening { get; set; }
 
         // Constructors
         public ViewerViewModel(Project project, ViewerPanel viewerPanel) : base(viewerPanel)
@@ -142,23 +141,19 @@ namespace TypeDCore.ViewModel.Panels
                 if (DropHandler == null)
                     AttachDrop(viewerControl);
 
-                if (Reopening)
+                var component = NodeSelectionModel == null
+                    ? ComponentToReload
+                    : NodeSelectionModel.Project == Project ? NodeSelectionModel.OpenedComponent : null;
+                ComponentToReload = null;
+                DisplayedComponent = component;
+                if (component != null && !component.Removed)
                 {
-                    var component = NodeSelectionModel == null
-                        ? ComponentToReload
-                        : NodeSelectionModel.Project == Project ? NodeSelectionModel.OpenedComponent : null;
-                    Reopening = false;
-                    ComponentToReload = null;
-                    DisplayedComponent = component;
-                    if (component != null && !component.Removed)
-                    {
-                        if (CameraComponent != component.FullName)
-                            Viewer.Camera?.Reset();
-                        CameraComponent = component.FullName;
-                        Viewer.Load(component);
-                    }
-                    UpdateEditStatus();
+                    if (CameraComponent != component.FullName)
+                        Viewer.Camera?.Reset();
+                    CameraComponent = component.FullName;
+                    Viewer.Load(component);
                 }
+                UpdateEditStatus();
             }
         }
 
@@ -364,7 +359,6 @@ namespace TypeDCore.ViewModel.Panels
                 HooksAttached = false;
             }
             RemoveViewer();
-            Reopening = true;
             IsBuildInProgress = false;
             DisplayedComponent = null;
             UpdateEditStatus();

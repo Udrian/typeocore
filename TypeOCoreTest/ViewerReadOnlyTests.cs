@@ -67,9 +67,9 @@ public class ViewerReadOnlyTests
             var load = viewModel.GetType().GetMethod("Load");
             var unload = viewModel.GetType().GetMethod("Unload");
             var host = panel.FindControl<Grid>("ViewerHost");
-            load.Invoke(viewModel, null);
             selected = new Component { ClassName = "First" };
             hooks.Shoot(new ComponentFocusHook { Project = project, Component = selected, Root = true });
+            load.Invoke(viewModel, null);
             Assert.Same(selected, viewers[0].Component);
             var oldAssembly = oldContext.LoadFromAssemblyPath(typeof(ViewerUnloadedHook).Assembly.Location);
             var oldHookType = oldAssembly.GetType(typeof(ViewerUnloadedHook).FullName, true);
