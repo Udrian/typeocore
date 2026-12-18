@@ -22,12 +22,16 @@ namespace TypeDCore.Components
         /// <remarks>This method appends a filter string for the <see cref="Drawable"/> type to the <see cref="FilterHelper.Filters"/>
         /// property, ensuring that only child elements of this type are included in the filtering process.</remarks>
         /// <param name="filter">The <see cref="FilterHelper"/> instance used to apply the filter. This parameter cannot be <see langword="null"/>.</param>
-        public override void ChildrenFilter(FilterHelper filter)
+        public override void ChildrenFilter(FilterHelper filter) => FilterChildren(filter);
+
+        /// <summary>Applies the shared child rules for entity templates.</summary>
+        public static void FilterChildren(FilterHelper filter)
         {
             filter.Filters += $"{typeof(Drawable).FullName};";
             filter.Filters += $"{typeof(Entity).FullName};";
             filter.Filters += $"{typeof(Logic).FullName};";
             filter.Filters += $"{typeof(EntityData).FullName};";
+            GameComponentTemplate.AddServiceFilters(filter);
         }
     }
 }

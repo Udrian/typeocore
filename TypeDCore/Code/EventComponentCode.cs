@@ -2,6 +2,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using TypeD.Code;
 using TypeD.Models.Data;
+using TypeDCore.Components;
 
 namespace TypeDCore.Code;
 
@@ -13,7 +14,26 @@ public abstract class EventComponentCode : ComponentTypeCode
     {
         TypeDFile.DynamicFunctions = () => Handlers()
             .Select(handler => new Function($"partial void {handler.Name}({Parameters(handler)})")).ToList();
+        var inheritedProperties = TypeDFile.DynamicProperties;
+        TypeDFile.DynamicProperties = () =>
+        {
+            var properties = inheritedProperties?.Invoke() ?? new List<Codalyzer.Property>();
+            var services = ServiceTypes();
+            for (var i = 0; i < services.Count; i++)
+                properties.Add(new Codalyzer.Property($"private global::{services[i]} __typeDGraphService{i}")
+                {
+                    Attributes = new List<string> { "[global::TypeOEngine.Typedeaf.Core.Attributes.TypeOInject]" }
+                });
+            return properties;
+        };
     }
+
+    private List<string> ServiceTypes() => Component.EventGraph.Connections
+        .SelectMany(connection => new[] { connection.Source, connection.Target })
+        .Select(key => EventGraphModel.FindComponent(Component, key))
+        .Where(component => component?.Template is IGameServiceTemplate)
+        .Select(component => component.RootBaseComponent.FullName)
+        .Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal).ToList();
 
     private IEnumerable<EventGraphHandler> Handlers()
     {
@@ -60,13 +80,20 @@ public abstract class EventComponentCode : ComponentTypeCode
         base.TypeDInitializeCode();
         EventGraphModel.Validate(Component, Project);
         var references = new Dictionary<string, string> { [EventGraph.SelfKey] = "this" };
+        var serviceTypes = ServiceTypes();
         string Reference(string key)
         {
             if (references.TryGetValue(key, out var existing)) return existing;
+            var component = EventGraphModel.FindComponent(Component, key);
+            if (component.Template is IGameServiceTemplate)
+            {
+                var service = $"__typeDGraphService{serviceTypes.IndexOf(component.RootBaseComponent.FullName)}";
+                references.Add(key, service);
+                return service;
+            }
             var separator = key.LastIndexOf('/');
             var parentKey = separator < 0 ? "" : key.Substring(0, separator);
             var parent = EventGraphModel.FindComponent(Component, parentKey);
-            var component = EventGraphModel.FindComponent(Component, key);
             var parentReference = Reference(parentKey);
             var type = "global::" + component.FullName;
             var id = Literal(component.ID);
@@ -122,6 +149,15 @@ public abstract class EventComponentCode : ComponentTypeCode
             var eventType = EventGraphModel.PayloadTypeName(connection.EventType);
             var signal = EventGraphModel.ResolveSignal(Component, connection, Project);
             var signalName = Literal(signal.Name);
+            var alias = connection.SourceAlias ?? Component.EventGraph.GetNode(connection.Source)?.SignalAliases?
+                .GetValueOrDefault(EventGraphModel.SignalKey(signal));
+            if (!string.IsNullOrWhiteSpace(alias))
+            {
+                var source = EventGraphModel.FindComponent(Component, connection.Source);
+                if (source?.Template is not IServiceEventFilter filter || !filter.SupportsAliasFilter(signal.Name))
+                    throw new InvalidOperationException($"Event signal '{signal.Name}' does not support an alias filter.");
+                call = $"if ({filter.AliasFilterCode(signal.Name, Reference(connection.Source), "e", alias)}) {{ {call} }}";
+            }
             if (repeaters.TryGetValue(connection.Source, out var repeaterSource))
                 Writer.AddLine($"{repeaterSource}.Repeated += e => {{ {call} }};");
             else if (connection.Source == EventGraph.GlobalKey)

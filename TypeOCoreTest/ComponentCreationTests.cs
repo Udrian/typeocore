@@ -1374,6 +1374,68 @@ public class ComponentCreationTests
         }
     }
 
+    [Fact]
+    public void RestoreNode_RespectsInstanceLimitForMultiSelectionAndHistory()
+    {
+        var parent = CoreComponent.GameComponent();
+        typeof(TypeD.Components.ComponentTemplate).GetProperty("Component").SetValue(parent.Template, parent);
+        var first = new Component { ClassName = "Limited", Namespace = "Test", Template = new LimitedTemplate(), Removed = true };
+        var second = new Component { ClassName = "Limited", Namespace = "Test", Template = new LimitedTemplate(), Removed = true };
+        foreach (var child in new[] { first, second })
+        {
+            typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(child, parent);
+            parent.Children.Add(child);
+        }
+
+        var selection = DispatchProxy.Create<INodeSelectionModel, CallbackProxy>();
+        ((CallbackProxy)selection).Callback = (method, _) =>
+            method.Name == "get_SelectedNodes" ? new[] { first, second } : null;
+        var model = DispatchProxy.Create<IComponentModel, CallbackProxy>();
+        ((CallbackProxy)model).Callback = (method, args) =>
+        {
+            if (method.Name != nameof(IComponentModel.SetRemoved))
+                throw new InvalidOperationException(method.Name);
+            ((Component)args[1]).Removed = (bool)args[2];
+            return null;
+        };
+        var registry = DispatchProxy.Create<IEditorCommandRegistry, CallbackProxy>();
+        ((CallbackProxy)registry).Callback = (_, _) => null;
+        var history = (ICommandHistoryModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.CommandHistoryModel", true));
+        var resources = DispatchProxy.Create<IResourceModel, CallbackProxy>();
+        ((CallbackProxy)resources).Callback = (method, _) => method.GetGenericArguments()[0] switch
+        {
+            var service when service == typeof(INodeSelectionModel) => selection,
+            var service when service == typeof(IComponentModel) => model,
+            var service when service == typeof(IEditorCommandRegistry) => registry,
+            var service when service == typeof(ICommandHistoryModel) => history,
+            var service => throw new InvalidOperationException(service.Name)
+        };
+        var commandType = typeof(CoreComponent).Assembly.GetType("TypeDCore.Commands.RestoreNodeCommand", true);
+        var command = Activator.CreateInstance(commandType, new object[] { resources });
+        var dataType = typeof(CoreComponent).Assembly.GetType("TypeDCore.Commands.Data.RemoveNodeCommandData", true);
+        var data = Activator.CreateInstance(dataType);
+        dataType.GetProperty("Project").SetValue(data, MakeProject());
+
+        var canExecute = commandType.GetMethod("CanExecute", new[] { dataType });
+        var execute = commandType.GetMethod("Execute", new[] { dataType });
+        Assert.True((bool)canExecute.Invoke(command, new[] { data }));
+        execute.Invoke(command, new[] { data });
+        Assert.False(first.Removed);
+        Assert.True(second.Removed);
+        Assert.False((bool)canExecute.Invoke(command, new[] { data }));
+        Assert.True(history.Undo());
+        Assert.True(first.Removed);
+        Assert.True(history.Redo());
+        Assert.False(first.Removed);
+        Assert.True(second.Removed);
+    }
+
+    private sealed class LimitedTemplate : TypeD.Components.ComponentTemplate<TypeDCore.Code.Game.GameCode>
+    {
+        public override int MaxInstancesPerParent => 1;
+        public override void ChildrenFilter(FilterHelper filter) { }
+    }
+
     public class CallbackProxy : DispatchProxy
     {
         public Func<MethodInfo, object[], object> Callback { get; set; }

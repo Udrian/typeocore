@@ -41,7 +41,7 @@ namespace TypeDCore.Commands
             var selected = _nodeSelectionModel.SelectedNodes.ToList();
             if (selected.Count == 0 && _nodeSelectionModel.SelectedNode != null)
                 selected.Add(_nodeSelectionModel.SelectedNode);
-            return selected.Where(node => node.Removed).ToList();
+            return selected.Where(node => node.Removed && node.ParentComponent?.Template?.CanAddChild(node) != false).ToList();
         }
 
         public override void Execute(RemoveNodeCommandData parameter)
@@ -51,7 +51,17 @@ namespace TypeDCore.Commands
                 return;
 
             var project = parameter.Project;
-            components.ForEach(component => _componentModel.SetRemoved(project, component, false));
+            var restored = new List<TypeD.Models.Data.Component>();
+            foreach (var component in components)
+            {
+                if (component.ParentComponent?.Template?.CanAddChild(component) == false)
+                    continue;
+                _componentModel.SetRemoved(project, component, false);
+                restored.Add(component);
+            }
+            if (restored.Count == 0)
+                return;
+            components = restored;
             _commandHistoryModel.Record(
                 "Restore node",
                 components.Count == 1

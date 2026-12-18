@@ -38,9 +38,9 @@ namespace TypeOEngine.Typedeaf.Core
         public void SetActive()
         {
             LogicManager.Logics.Where(l => l != this).ToList().ForEach(l => l.Pause = true);
-            if(Pause == false)
+            if(Pause)
             {
-                Pause = true;
+                Pause = false;
                 OnActivated.Emit(new TypeOEvent { Sender = this });
             }
         }

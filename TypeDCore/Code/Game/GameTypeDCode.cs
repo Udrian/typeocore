@@ -4,6 +4,7 @@ using TypeD.Code;
 using TypeD.Models.Data;
 using TypeD.Models.Providers.Interfaces;
 using TypeDCore.Models.Data.PropertyDefinitions;
+using TypeDCore.Components;
 using Property = TypeD.Code.Codalyzer.Property;
 
 namespace TypeDCore.Code.Game
@@ -38,6 +39,14 @@ namespace TypeDCore.Code.Game
             {
                 var properties = inheritedDynamicProperties?.Invoke() ?? new List<Property>();
                 properties.AddRange(WindowProperties());
+                foreach (var service in ServiceChildren())
+                {
+                    var serviceType = service.RootBaseComponent;
+                    properties.Add(new Property($"private {serviceType.FullName} {serviceType.ClassName}")
+                    {
+                        Attributes = new List<string> { "[TypeOEngine.Typedeaf.Core.Attributes.TypeOInject]" }
+                    });
+                }
                 return properties;
             };
 
@@ -51,6 +60,11 @@ namespace TypeDCore.Code.Game
                 Writer.AddLine("ContentLoader.BasePath = System.IO.Path.Combine(System.AppContext.BaseDirectory, \"content\");");
                 Writer.NewLine();
                 WindowInitializeCode();
+                foreach (var child in ServiceChildren())
+                {
+                    foreach (var line in ((IGameServiceTemplate)child.Template).GetInitializationCode(child, child.RootBaseComponent.ClassName))
+                        Writer.AddLine(line);
+                }
                 TypeDInitializeCode();
                 Writer.AddLine("InternalInitialize();");
                 foreach (var child in Component.Children)
@@ -65,6 +79,7 @@ namespace TypeDCore.Code.Game
                         if (child.HasPropertyOverridesFor(property.Name))
                             AddPropertyCode(property, "scene.");
                     }
+
                     Writer.AddRightCurlyBrackets();
                 }
 
@@ -83,6 +98,19 @@ namespace TypeDCore.Code.Game
             AddFunction(new Function("protected override void Cleanup()", () => {
                 Writer.AddLine("InternalCleanup();");
             }));
+        }
+
+        private List<Component> ServiceChildren()
+        {
+            var services = Component.Children.Where(child => !child.Removed && child.Template is IGameServiceTemplate).ToList();
+            foreach (var service in services)
+            {
+                var name = service.RootBaseComponent.FullName;
+                if (GameComponentTemplate.HasServiceInBases(Component, name)
+                    || services.Count(other => other.RootBaseComponent.FullName == name) > 1)
+                    throw new System.InvalidOperationException($"Game '{Component.FullName}' has more than one configuration for service '{name}', including inherited games.");
+            }
+            return services;
         }
 
         private List<Component> WindowChildren()

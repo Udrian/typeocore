@@ -1,6 +1,8 @@
 ﻿using TypeD.Components;
 using TypeD.Helpers;
 using TypeD.Models.Data;
+using TypeD.Models.Providers.Interfaces;
+using TypeD.ViewModel;
 using TypeDCore.Code.Game;
 using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics;
@@ -35,18 +37,44 @@ namespace TypeDCore.Components
             filter.Include += $"{typeof(Window).FullName};";
             // The move, paste and drop rules only look at Filters
             filter.Filters += $"{typeof(Window).FullName};";
+            AddServiceFilters(filter);
+        }
+
+        internal static bool AddServiceFilters(FilterHelper filter)
+        {
+            var provider = ViewModelBase.ResourceModel?.Get<IComponentProvider>();
+            var services = provider?.GetBaseTypeComponents().Where(c => c.Template is IGameServiceTemplate).ToList();
+            if (services == null || services.Count == 0)
+                return false;
+            foreach (var service in services)
+                filter.Filters += $"{service.FullName};";
+            return true;
         }
 
         /// <summary>
-        /// Allows at most one child of each scene type.
+        /// Allows at most one child of each scene or service type.
         /// </summary>
         /// <param name="child">The component that would be added.</param>
-        /// <returns><see langword="false"/> if the game already has a child of the same scene type; otherwise, <see langword="true"/>.</returns>
+        /// <returns><see langword="false"/> if the game already has a child of the same scene or service type; otherwise, <see langword="true"/>.</returns>
         public override bool CanAddChild(Component child)
         {
+            if (!base.CanAddChild(child))
+                return false;
+            if (child.Template is IGameServiceTemplate)
+                return !HasServiceInBases(Component, child.RootBaseComponent.FullName)
+                    && !Component.Children.Any(existing => !existing.Removed && existing.RootBaseComponent.FullName == child.RootBaseComponent.FullName);
             if (!child.IsBasedOn(typeof(Scene)))
                 return true;
             return !Component.Children.Any(existing => !existing.Removed && existing.FullName == child.FullName);
+        }
+
+        internal static bool HasServiceInBases(Component game, string serviceType)
+        {
+            for (var parent = game.BaseInheritedComponent; parent != null; parent = parent.BaseInheritedComponent)
+                if (parent.Children.Any(child => !child.Removed && child.Template is IGameServiceTemplate
+                    && child.RootBaseComponent.FullName == serviceType))
+                    return true;
+            return false;
         }
     }
 }

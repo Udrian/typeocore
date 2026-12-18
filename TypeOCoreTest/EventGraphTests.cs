@@ -476,9 +476,13 @@ public class EventGraphTests
     public Task NestedGroupResizeRespectsParentBounds(bool zoom)
         => RunCanvasConnections(zoom, false, true, groupResizeOnly: true);
 
+    [Fact]
+    public Task ServiceSignalAliasesPersistAndSupportUndoRedo()
+        => RunCanvasConnections(false, false, aliasOnly: true);
+
     private async Task RunCanvasConnections(bool navigateCamera, bool handlerRowsOnly, bool groupsOnly = false,
         bool collapseOnly = false, bool nestedGroupsOnly = false, bool lockOnly = false, bool nestedResizeOnly = false,
-        bool groupResizeOnly = false)
+        bool groupResizeOnly = false, bool aliasOnly = false)
     {
         await AvaloniaTestSession.Run(() =>
         {
@@ -493,6 +497,22 @@ public class EventGraphTests
             WithID(nested, "nested");
             child.Children.Add(nested);
             typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(nested, child);
+            Component aliasGame = null;
+            if (aliasOnly)
+            {
+                var service = Definition("AliasNode", runtimeBase: typeof(SignalGraphEntity));
+                service.Template = new AliasTestTemplate();
+                WithID(service, "service");
+                root.Children.Add(service);
+                typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(service, root);
+                aliasGame = CoreComponent.GameComponent();
+                aliasGame.Children.Add(service);
+                root.EventGraph.Nodes.Add(new EventGraphNode
+                {
+                    Key = "service", X = 30, Y = 280,
+                    SignalAliases = new() { ["OtherPulse:" + typeof(EventSystemTests.Ping).FullName] = "Fire" }
+                });
+            }
             root.EventGraph.Nodes.Add(new EventGraphNode
             {
                 Key = "", X = 30, Y = 30, Events = new List<string> { typeof(GameStartedEvent).FullName }
@@ -505,6 +525,8 @@ public class EventGraphTests
             var provider = Proxy<IComponentProvider>((method, args) =>
             {
                 if (method.Name == "Save") saves++;
+                if (method.Name == "GetBaseTypeComponents") return new List<Component>();
+                if (method.Name == "ListAll") return aliasGame == null ? new List<Component>() : new List<Component> { aliasGame };
                 if (method.Name == "CreateInstance")
                 {
                     var copy = Definition(((Component)args[1]).ClassName);
@@ -598,6 +620,137 @@ public class EventGraphTests
             {
                 var canvas = panel.FindControl<Canvas>("GraphCanvas");
                 var viewport = panel.FindControl<Border>("GraphViewport");
+                if (aliasOnly)
+                {
+                    var key = "Pulse:" + typeof(EventSystemTests.Ping).FullName;
+                    var otherKey = "OtherPulse:" + typeof(EventSystemTests.Ping).FullName;
+                    Button AliasSelector(string signal) => panel.GetVisualDescendants().OfType<Button>()
+                        .Single(editor => Equals(editor.Tag, "AddAlias:" + signal));
+                    Flyout AliasFlyout(string signal) => (Flyout)Avalonia.Controls.Primitives.FlyoutBase.GetAttachedFlyout(AliasSelector(signal));
+                    ListBox AliasChoices(string signal) => ((StackPanel)AliasFlyout(signal).Content).Children.OfType<ListBox>().Single();
+                    TextBox AliasSearch(string signal) => ((StackPanel)AliasFlyout(signal).Content).Children.OfType<TextBox>().Single();
+                    Button AliasAction(string signal, string tag) => ((StackPanel)AliasFlyout(signal).Content)
+                        .Children.OfType<StackPanel>().Single().Children.OfType<Button>()
+                        .Single(button => Equals(button.Tag, tag + ":" + signal));
+                    void Click(Control control)
+                    {
+                        window.UpdateLayout();
+                        var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window).Value;
+                        window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+                        window.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+                    }
+                    var selector = AliasSelector("Pulse");
+                    var icon = Assert.IsType<PathIcon>(selector.Content);
+                    var iconCenter = icon.TranslatePoint(new Point(icon.Bounds.Width / 2, icon.Bounds.Height / 2), selector).Value;
+                    Assert.Equal(selector.Bounds.Width / 2, iconCenter.X, 3);
+                    Assert.Equal(selector.Bounds.Height / 2, iconCenter.Y, 3);
+                    var selectorPoint = selector.TranslatePoint(new Point(selector.Bounds.Width / 2, selector.Bounds.Height / 2), window).Value;
+                    window.MouseDown(selectorPoint, MouseButton.Left, RawInputModifiers.None);
+                    window.MouseUp(selectorPoint, MouseButton.Left, RawInputModifiers.None);
+                    Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                    var flyout = AliasFlyout("Pulse");
+                    Assert.True(flyout.IsOpen);
+                    var port = canvas.Children.OfType<Border>().Single(box => Equals(box.Tag, "service"))
+                        .GetVisualDescendants().OfType<TextBlock>().Single(item => Equals(item.Tag, "Pulse"));
+                    Assert.True(port.IsEffectivelyVisible);
+                    Assert.True(selector.IsEffectivelyVisible);
+                    window.KeyTextInput("jum");
+                    Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                    Assert.Equal("jum", AliasSearch("Pulse").Text);
+                    Assert.Equal(new[] { "Jump" }, AliasChoices("Pulse").ItemsSource.Cast<string>());
+                    Assert.False(AliasAction("Pulse", "ConfirmAlias").IsEnabled);
+                    AliasSearch("Pulse").Text = "not found";
+                    Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                    Assert.Empty(AliasChoices("Pulse").ItemsSource.Cast<string>());
+                    Assert.True(((StackPanel)flyout.Content).Children.OfType<TextBlock>()
+                        .Single(text => text.Text == "No matching aliases.").IsVisible);
+                    Click(AliasAction("Pulse", "CancelAlias"));
+                    Assert.False(flyout.IsOpen);
+                    Assert.Null(root.EventGraph.GetNode("service").SignalAliasPorts);
+                    void AddAlias(string signal, string alias)
+                    {
+                        AliasSelector(signal).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                        Assert.True(AliasFlyout(signal).IsOpen);
+                        window.KeyTextInput(alias);
+                        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                        var list = AliasChoices(signal);
+                        Assert.Equal(new[] { alias }, list.ItemsSource.Cast<string>());
+                        window.UpdateLayout();
+                        Click((Control)list.ContainerFromIndex(0));
+                        Assert.Equal(alias, list.SelectedItem);
+                        var confirm = AliasAction(signal, "ConfirmAlias");
+                        Assert.True(confirm.IsEnabled);
+                        Click(confirm);
+                        Assert.False(AliasFlyout(signal).IsOpen);
+                    }
+                    AddAlias("Pulse", "Jump");
+                    Assert.Equal(new[] { "Jump" }, root.EventGraph.GetNode("service").SignalAliasPorts[key]);
+                    Assert.True(AliasSelector("Pulse").IsEnabled);
+                    root.ReadOnly = true;
+                    hooks.Shoot(new PropertyChangedHook { Component = root.Children.Single(item => item.ID == "service") });
+                    Assert.False(AliasSelector("Pulse").IsEnabled);
+                    root.ReadOnly = false;
+                    hooks.Shoot(new PropertyChangedHook { Component = root.Children.Single(item => item.ID == "service") });
+                    Assert.Equal(new[] { "Fire" }, AliasChoices("Pulse").ItemsSource.Cast<string>());
+                    AddAlias("Pulse", "Fire");
+                    Assert.False(AliasSelector("Pulse").IsEnabled);
+                    Assert.Equal(new[] { "Jump" }, AliasChoices("OtherPulse").ItemsSource.Cast<string>());
+                    AddAlias("OtherPulse", "Jump");
+                    Assert.Equal(new[] { "Jump", "Fire" }, root.EventGraph.GetNode("service").SignalAliasPorts[key]);
+                    Assert.Equal(new[] { "Jump" }, root.EventGraph.GetNode("service").SignalAliasPorts[otherKey]);
+                    var copy = new EventGraph(root.EventGraph);
+                    var json = System.Text.Json.JsonSerializer.Serialize(copy);
+                    var restored = System.Text.Json.JsonSerializer.Deserialize<EventGraph>(json);
+                    Assert.Equal(new[] { "Jump", "Fire" }, restored.GetNode("service").SignalAliasPorts[key]);
+                    copy.GetNode("service").SignalAliasPorts[key][0] = "Other";
+                    Assert.Equal("Jump", root.EventGraph.GetNode("service").SignalAliasPorts[key][0]);
+                    Assert.True(history.Undo());
+                    Assert.False(root.EventGraph.GetNode("service").SignalAliasPorts.ContainsKey(otherKey));
+                    Assert.True(history.Undo());
+                    Assert.Equal(new[] { "Jump" }, root.EventGraph.GetNode("service").SignalAliasPorts[key]);
+                    Assert.True(history.Redo());
+                    Assert.True(history.Redo());
+                    Assert.Equal(new[] { "Jump", "Fire" }, root.EventGraph.GetNode("service").SignalAliasPorts[key]);
+                    foreach (var alias in new[] { "", "Jump", "Fire" })
+                    {
+                        window.UpdateLayout();
+                        var tag = "Pulse" + (alias.Length == 0 ? "" : ":" + alias);
+                        var serviceBox = canvas.Children.OfType<Border>().Single(box => Equals(box.Tag, "service"));
+                        var outputPort = serviceBox.GetVisualDescendants().OfType<TextBlock>().Single(port => Equals(port.Tag, tag));
+                        var rootBox = canvas.Children.OfType<Border>().Single(box => Equals(box.Tag, ""));
+                        var inputPort = rootBox.GetVisualDescendants().OfType<TextBlock>().Single(port => port.Text == "> New Handle");
+                        var from = outputPort.TranslatePoint(new Point(outputPort.Bounds.Width - 2, 14), window).Value;
+                        var to = inputPort.TranslatePoint(new Point(2, 14), window).Value;
+                        window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+                        window.MouseMove(to, RawInputModifiers.LeftMouseButton);
+                        window.MouseUp(to, MouseButton.Left, RawInputModifiers.None);
+                    }
+                    Assert.Equal(new[] { null, "Jump", "Fire" }, root.EventGraph.Connections.Select(edge => edge.SourceAlias));
+                    Assert.Equal(3, root.EventGraph.Connections.Select(edge => edge.Handler).Distinct().Count());
+                    var roundTrip = System.Text.Json.JsonSerializer.Deserialize<EventGraph>(
+                        System.Text.Json.JsonSerializer.Serialize(new EventGraph(root.EventGraph)));
+                    Assert.Equal(new[] { null, "Jump", "Fire" }, roundTrip.Connections.Select(edge => edge.SourceAlias));
+                    var jump = panel.GetVisualDescendants().OfType<TextBlock>()
+                        .Single(port => Equals(port.Tag, "Pulse:Jump"));
+                    jump.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Remove alias event"))
+                        .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+                    Assert.Equal(new[] { null, "Fire" }, root.EventGraph.Connections.Select(edge => edge.SourceAlias));
+                    Assert.True(history.Undo());
+                    Assert.Equal(new[] { null, "Jump", "Fire" }, root.EventGraph.Connections.Select(edge => edge.SourceAlias));
+                    var connect = typeof(GraphPanel).GetMethod("Connect", BindingFlags.Instance | BindingFlags.NonPublic);
+                    foreach (var alias in new[] { "Jump", "Fire", "Jump" })
+                        connect.Invoke(panel, new object[] { "service", key + "\u001f" + alias, "child", "Receive" });
+                    Assert.Equal(new[] { "Jump", "Fire" }, root.EventGraph.Connections
+                        .Where(edge => edge.Input == "Receive").Select(edge => edge.SourceAlias));
+                    aliasGame.Children.Clear();
+                    hooks.Shoot(new PropertyChangedHook { Component = root.Children.Single(item => item.ID == "service") });
+                    Assert.False(AliasSelector("Pulse").IsEnabled);
+                    root.ReadOnly = true;
+                    hooks.Shoot(new PropertyChangedHook { Component = root.Children.Single(item => item.ID == "service") });
+                    Assert.False(AliasSelector("Pulse").IsEnabled);
+                    return;
+                }
                 Assert.Null(panel.FindControl<ComboBox>("ConnectionPicker"));
                 Assert.Null(panel.FindControl<TextBox>("HandlerStub"));
                 Assert.DoesNotContain(panel.GetVisualDescendants().OfType<Button>(),
@@ -2505,6 +2658,15 @@ public class EventGraphTests
             Generate();
             return (BaseFile.Output.ToString(), TypeDFile.Output.ToString());
         }
+    }
+
+    private sealed class AliasTestTemplate : TypeD.Components.ComponentTemplate<EntityCode>, IGameServiceTemplate, IServiceEventFilter
+    {
+        public override void ChildrenFilter(TypeD.Helpers.FilterHelper filter) => filter.ExcludeAll = true;
+        public IEnumerable<string> GetInitializationCode(Component component, string serviceExpression) => Array.Empty<string>();
+        public bool SupportsAliasFilter(string signalName) => signalName is "Pulse" or "OtherPulse";
+        public IEnumerable<string> GetAliases(Component component) => new[] { "Jump", "Fire" };
+        public string AliasFilterCode(string signalName, string serviceExpression, string eventExpression, string alias) => "true";
     }
 
     private static T Proxy<T>(Func<MethodInfo, object[], object> callback) where T : class

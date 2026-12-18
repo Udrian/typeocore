@@ -78,7 +78,7 @@ public class ComponentBaseTypeTests
             Assert.False(parent.Template.CanAddChild(logic));
         }
 
-        Assert.False(logic.Template.CanHaveChildren);
+        Assert.True(logic.Template.CanHaveChildren);
         Assert.False(logic.Template.CanAddChild(CoreComponent.EntityComponent()));
     }
 
@@ -1374,6 +1374,50 @@ public class ComponentBaseTypeTests
         Assert.True(new FilterHelperProbe(CoreComponent.GameComponent()).Accepts(window));
         Assert.False(window.Template.CanHaveChildren);
         Assert.False(window.Template.CanAddChild(CoreComponent.EntityComponent()));
+    }
+
+    [Fact]
+    public void GameCode_InitializesActiveServicesBeforeUserCode()
+    {
+        var game = Derive("MyGame", CoreComponent.GameComponent());
+        var scene = Child("Level", CoreComponent.SceneComponent(), false);
+        var service = new Component { ClassName = "TestService", Namespace = "Test", Template = new TestServiceTemplate() };
+        var otherService = new Component { ClassName = "OtherService", Namespace = "Test", Template = new TestServiceTemplate() };
+        var removed = new Component { ClassName = "RemovedService", Namespace = "Test", Template = new TestServiceTemplate(), Removed = true };
+        game.Children.AddRange(new[] { scene, service, removed, otherService });
+
+        var output = GenerateGameCode(game, scene);
+
+        Assert.Contains("private Test.TestService TestService { get; set; }", output);
+        Assert.Contains("private Test.OtherService OtherService { get; set; }", output);
+        Assert.Contains("TestService.ConfigureTestService();", output);
+        Assert.Contains("OtherService.ConfigureTestService();", output);
+        Assert.DoesNotContain("RemovedService", output);
+        Assert.DoesNotContain("__typeDServiceContext", output);
+        Assert.Equal(2, Regex.Matches(output, "ConfigureTestService").Count);
+        Assert.True(output.IndexOf("ConfigureTestService", StringComparison.Ordinal) < output.IndexOf("InternalInitialize();", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void GameCode_RejectsInheritedDuplicateServiceConfiguration()
+    {
+        var baseGame = Derive("BaseGame", CoreComponent.GameComponent());
+        var service = new Component { ClassName = "TestService", Namespace = "Test", Template = new TestServiceTemplate() };
+        baseGame.Children.Add(service);
+        var game = Derive("MyGame", baseGame);
+        game.Children.Add(new Component { ClassName = "TestService", Namespace = "Test", Template = new TestServiceTemplate() });
+        var scene = Child("Level", CoreComponent.SceneComponent(), false);
+        var error = Assert.Throws<InvalidOperationException>(() => GenerateGameCode(game, scene));
+        Assert.Contains("more than one configuration", error.Message);
+    }
+
+    private sealed class TestServiceTemplate : TypeD.Components.ComponentTemplate<TypeDCore.Code.Window.WindowCode>, IGameServiceTemplate
+    {
+        public override void ChildrenFilter(FilterHelper filter) => filter.ExcludeAll = true;
+        public IEnumerable<string> GetInitializationCode(Component component, string serviceExpression)
+        {
+            yield return $"{serviceExpression}.ConfigureTestService();";
+        }
     }
 
     [Fact]

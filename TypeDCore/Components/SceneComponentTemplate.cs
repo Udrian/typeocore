@@ -28,6 +28,7 @@ namespace TypeDCore.Components
             filter.Filters += $"{typeof(TypeOEngine.Typedeaf.Core.Logic).FullName};";
             filter.Filters += $"{typeof(TypeOEngine.Typedeaf.Core.Engine.DrawStack).FullName};";
             filter.Include += $"{typeof(TypeOEngine.Typedeaf.Core.Engine.DrawStack).FullName};";
+            GameComponentTemplate.AddServiceFilters(filter);
         }
     }
 }

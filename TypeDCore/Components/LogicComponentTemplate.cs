@@ -1,19 +1,22 @@
 using TypeD.Components;
 using TypeD.Helpers;
 using TypeDCore.Code.Logic;
+using TypeD.Models.Data;
 
 namespace TypeDCore.Components
 {
-    /// <summary>Template for logic components, which do not accept children.</summary>
+    /// <summary>Template for logic components, which can reference services.</summary>
     public class LogicComponentTemplate : ComponentTemplate<LogicCode>
     {
         /// <inheritdoc/>
-        public override bool CanHaveChildren => false;
+        public override bool CanAddChild(Component child) =>
+            child.Template is IGameServiceTemplate && base.CanAddChild(child);
 
         /// <inheritdoc/>
         public override void ChildrenFilter(FilterHelper filter)
         {
-            filter.ExcludeAll = true;
+            if (!GameComponentTemplate.AddServiceFilters(filter))
+                filter.ExcludeAll = true;
         }
     }
 }

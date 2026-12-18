@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -15,6 +16,7 @@ using TypeD.Models.Providers.Interfaces;
 using TypeD.View.Viewer;
 using TypeD.ViewModel;
 using TypeDCore.Code;
+using TypeDCore.Components;
 using TypeDCore.Models.Data.Hooks;
 using TypeOEngine.Typedeaf.Core.Engine.Events;
 using Path = Avalonia.Controls.Shapes.Path;
@@ -25,6 +27,7 @@ namespace TypeDCore.View.Panels;
 public partial class GraphPanel : UserControl, IDisposable
 {
     private sealed record Node(string Key, string Label, Component Component, EventRepeaterKind? Repeater = null);
+    private sealed record OutputPort(EventGraphSignal Signal, string Alias);
     private sealed class ContextMenuModel(Project project) : ViewModelBase
     {
         public Project LoadedProject => project;
@@ -211,7 +214,8 @@ public partial class GraphPanel : UserControl, IDisposable
     });
     private void NodePropertyChanged(PropertyChangedHook hook)
     {
-        if (hook.Property?.Name == "Name") Changed(hook.Component);
+        if (hook.Component?.Template is IServiceEventFilter) OnUI(Refresh);
+        else if (hook.Property?.Name == "Name") Changed(hook.Component);
     }
     private void TreeBuilt(ComponentTreeBuiltHook hook)
     {
@@ -266,7 +270,7 @@ public partial class GraphPanel : UserControl, IDisposable
         if (!supported)
         {
             ValidationMessage.Text = _root == null ? "Open a component to edit events."
-                : "Open a Scene, Entity, Drawable or EntityData component to edit events.";
+                : "Open a Scene, Entity, Logic, Drawable or EntityData component to edit events.";
             return;
         }
         if (_root.ReadOnly) ValidationMessage.Text = "This component is read only.";
@@ -360,6 +364,8 @@ public partial class GraphPanel : UserControl, IDisposable
                         continue;
                     }
                 }
+                copy.SourceAlias ??= definition.EventGraph.GetNode(connection.Source)?.SignalAliases?
+                    .GetValueOrDefault(copy.Signal + ":" + connection.EventType) ?? "";
                 result.Add(copy);
             }
         }
@@ -395,9 +401,23 @@ public partial class GraphPanel : UserControl, IDisposable
             {
                 var signals = EventGraphModel.Signals(child, key, _project);
                 var inputs = EventGraphModel.Inputs(child, key, _project);
-                var connectedOnly = sourceGraph.GetNode(key)?.ConnectedEventsOnly == true;
-                var signalCount = signals.Count(signal => !connectedOnly || sourceConnections.Any(edge =>
-                    edge.Source == key && edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName));
+                var storedNode = sourceGraph.GetNode(key);
+                var connectedOnly = storedNode?.ConnectedEventsOnly == true;
+                var signalCount = 0;
+                foreach (var signal in signals)
+                {
+                    var signalKey = EventGraphModel.SignalKey(signal);
+                    var edges = sourceConnections.Where(edge => edge.Source == key &&
+                        edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName).ToList();
+                    var aliases = new List<string> { "" };
+                    if (storedNode?.SignalAliasPorts?.TryGetValue(signalKey, out var selected) == true)
+                        aliases.AddRange(selected);
+                    if (storedNode?.SignalAliases?.TryGetValue(signalKey, out var legacy) == true)
+                        aliases.Add(legacy);
+                    aliases.AddRange(edges.Select(edge => ConnectionAlias(sourceGraph, edge)));
+                    signalCount += aliases.Where(alias => alias != null).Distinct(StringComparer.Ordinal)
+                        .Count(alias => !connectedOnly || edges.Any(edge => ConnectionAlias(sourceGraph, edge) == alias));
+                }
                 var inputCount = inputs.Count(input => !connectedOnly || sourceConnections.Any(edge =>
                     edge.Target == key && edge.Input == input.Name));
                 var handlers = sourceConnections.Count(edge => edge.Target == key && edge.Input == null);
@@ -485,21 +505,56 @@ public partial class GraphPanel : UserControl, IDisposable
         _resources.Get<IComponentProvider>().Save(_project, _root);
     }
 
-    private List<EventGraphSignal> VisibleSignals(string key)
+    private static string PortKey(EventGraphSignal signal, string alias) =>
+        EventGraphModel.SignalKey(signal) + (string.IsNullOrEmpty(alias) ? "" : "\u001f" + alias);
+
+    private static string ConnectionAlias(EventGraph graph, EventConnection edge) =>
+        edge.SourceAlias ?? graph.GetNode(edge.Source)?.SignalAliases?.GetValueOrDefault(edge.Signal + ":" + edge.EventType) ?? "";
+
+    private List<OutputPort> VisibleSignals(string key)
     {
         try
         {
             var signals = EventGraphModel.Signals(_root, key, _project);
-            return (_root.EventGraph.GetNode(key)?.ConnectedEventsOnly == true
-                ? signals.Where(signal => AllConnections().Any(edge => edge.Source == key &&
-                    edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName))
-                : signals).ToList();
+            var stored = _root.EventGraph.GetNode(key);
+            var ports = new List<OutputPort>();
+            foreach (var signal in signals)
+            {
+                var signalKey = EventGraphModel.SignalKey(signal);
+                var aliases = new List<string> { "" };
+                if (stored?.SignalAliasPorts?.TryGetValue(signalKey, out var selected) == true)
+                    aliases.AddRange(selected);
+                if (stored?.SignalAliases?.TryGetValue(signalKey, out var legacy) == true)
+                    aliases.Add(legacy);
+                aliases.AddRange(AllConnections().Where(edge => edge.Source == key &&
+                    edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName)
+                    .Select(edge => ConnectionAlias(_root.EventGraph, edge)));
+                foreach (var alias in aliases.Where(alias => alias != null).Distinct(StringComparer.Ordinal))
+                    if (stored?.ConnectedEventsOnly != true || AllConnections().Any(edge => edge.Source == key &&
+                        edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName &&
+                        ConnectionAlias(_root.EventGraph, edge) == alias))
+                        ports.Add(new OutputPort(signal, alias));
+            }
+            return ports;
         }
         catch (InvalidOperationException exception)
         {
             ValidationMessage.Text = exception.Message;
-            return new List<EventGraphSignal>();
+            return new List<OutputPort>();
         }
+    }
+
+    private List<string> AvailableAliases(Component service)
+    {
+        var filter = (IServiceEventFilter)service.Template;
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var game in _resources.Get<IComponentProvider>().ListAll(_project)
+                     .Where(component => component.IsBasedOn(typeof(TypeOEngine.Typedeaf.Core.Game))))
+            for (var current = game; current != null; current = current.BaseInheritedComponent)
+                foreach (var child in current.Children.Where(child => !child.Removed &&
+                             child.RootBaseComponent.FullName == service.RootBaseComponent.FullName))
+                    names.UnionWith(filter.GetAliases(child));
+        return names.OrderBy(name => name, StringComparer.Ordinal).ToList();
     }
 
     private List<EventGraphInput> VisibleInputs(string key)
@@ -841,7 +896,7 @@ public partial class GraphPanel : UserControl, IDisposable
         return new Size(width, height);
     }
 
-    private void BuildNode(Node node, List<EventGraphSignal> events, List<EventGraphInput> inputs, Point position)
+    private void BuildNode(Node node, List<OutputPort> events, List<EventGraphInput> inputs, Point position)
     {
         var stored = _root.EventGraph.GetNode(node.Key);
         var layoutLocked = IsNodeLayoutLocked(node.Key);
@@ -1064,19 +1119,27 @@ public partial class GraphPanel : UserControl, IDisposable
             port.ContextMenu = CreateContextMenu(port, remove);
             inputPorts.Children.Add(port);
         }
+        var availableAliases = node.Component?.Template is IServiceEventFilter
+            ? AvailableAliases(node.Component) : new List<string>();
         for (var index = 0; index < events.Count; index++)
         {
-            var signal = events[index];
-            var eventName = EventGraphModel.SignalKey(signal);
+            var output = events[index];
+            var signal = output.Signal;
+            var eventName = PortKey(signal, output.Alias);
+            var signalKey = EventGraphModel.SignalKey(signal);
             var port = new TextBlock
             {
-                Tag = signal.Name,
-                Text = signal.Name + " : " + ShortName(signal.EventType.FullName) + " >", Height = 28, Padding = new Thickness(6),
+                Tag = output.Alias.Length == 0 ? signal.Name : signal.Name + ":" + output.Alias,
+                Text = output.Alias.Length == 0
+                    ? signal.Name + " : " + ShortName(signal.EventType.FullName) + " >"
+                    : output.Alias + " - " + signal.Name + " >",
+                Height = 28, Padding = new Thickness(6),
                 HorizontalAlignment = HorizontalAlignment.Stretch, TextAlignment = TextAlignment.Right,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Background = Brushes.Transparent, Foreground = Brushes.LightSkyBlue
             };
-            ToolTip.SetTip(port, signal.Name + ": " + signal.EventType.FullName + (signal.Global ? " (global)" : " (local)"));
+            ToolTip.SetTip(port, signal.Name + (output.Alias.Length == 0 ? "" : " (" + output.Alias + ")") +
+                ": " + signal.EventType.FullName + (signal.Global ? " (global)" : " (local)"));
             _outputs[(node.Key, eventName)] = position + new Vector(width, 78 + index * 28);
             port.PointerPressed += (_, e) =>
             {
@@ -1089,20 +1152,141 @@ public partial class GraphPanel : UserControl, IDisposable
             {
                 Header = "Disconnect event",
                 IsEnabled = !_root.ReadOnly && _root.EventGraph.Connections.Any(edge => edge.Source == node.Key &&
-                    edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName)
+                    edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName &&
+                    ConnectionAlias(_root.EventGraph, edge) == output.Alias)
             };
             if (_inheritedConnections.Any(edge => edge.Source == node.Key && edge.Signal == signal.Name &&
-                edge.EventType == signal.EventType.FullName))
+                edge.EventType == signal.EventType.FullName && ConnectionAlias(_root.EventGraph, edge) == output.Alias))
                 ToolTip.SetTip(remove, "Inherited connections are read-only; only connections owned by this graph can be disconnected.");
             remove.Click += (_, _) =>
             {
                 if (!_root.EventGraph.Connections.Any(edge => edge.Source == node.Key &&
-                    edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName)) return;
+                    edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName &&
+                    ConnectionAlias(_root.EventGraph, edge) == output.Alias)) return;
                 Change("Disconnect event", graph => graph.Connections.RemoveAll(edge => edge.Source == node.Key &&
-                    edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName));
+                    edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName &&
+                    ConnectionAlias(graph, edge) == output.Alias));
             };
-            port.ContextMenu = CreateContextMenu(port, remove);
-            outputPorts.Children.Add(port);
+            if (output.Alias.Length != 0 && node.Component?.Template is IServiceEventFilter)
+            {
+                var owned = stored?.SignalAliasPorts?.GetValueOrDefault(signalKey)?.Contains(output.Alias) == true ||
+                    stored?.SignalAliases?.GetValueOrDefault(signalKey) == output.Alias ||
+                    _root.EventGraph.Connections.Any(edge => edge.Source == node.Key && edge.Signal == signal.Name &&
+                        edge.EventType == signal.EventType.FullName && ConnectionAlias(_root.EventGraph, edge) == output.Alias);
+                var removePort = new MenuItem { Header = "Remove alias event", IsEnabled = !_root.ReadOnly && owned };
+                if (!owned) ToolTip.SetTip(removePort, "Inherited alias events are read-only.");
+                removePort.Click += (_, _) => Change("Remove alias event", graph =>
+                {
+                    graph.Connections.RemoveAll(edge => edge.Source == node.Key && edge.Signal == signal.Name &&
+                        edge.EventType == signal.EventType.FullName && ConnectionAlias(graph, edge) == output.Alias);
+                    var target = graph.GetNode(node.Key);
+                    if (target?.SignalAliasPorts?.TryGetValue(signalKey, out var selected) == true)
+                    {
+                        selected.Remove(output.Alias);
+                        if (selected.Count == 0) target.SignalAliasPorts.Remove(signalKey);
+                        if (target.SignalAliasPorts.Count == 0) target.SignalAliasPorts = null;
+                    }
+                    if (target?.SignalAliases?.GetValueOrDefault(signalKey) == output.Alias)
+                    {
+                        target.SignalAliases.Remove(signalKey);
+                        if (target.SignalAliases.Count == 0) target.SignalAliases = null;
+                    }
+                });
+                port.ContextMenu = CreateContextMenu(port, remove, removePort);
+            }
+            else
+                port.ContextMenu = CreateContextMenu(port, remove);
+            if (output.Alias.Length == 0 && node.Component?.Template is IServiceEventFilter filter && filter.SupportsAliasFilter(signal.Name))
+            {
+                var existing = stored?.SignalAliasPorts?.GetValueOrDefault(signalKey) ?? new List<string>();
+                var legacyAlias = stored?.SignalAliases?.GetValueOrDefault(signalKey);
+                var used = existing.Concat(AllConnections().Where(edge => edge.Source == node.Key &&
+                    edge.Signal == signal.Name && edge.EventType == signal.EventType.FullName)
+                    .Select(edge => ConnectionAlias(_root.EventGraph, edge))).Append(legacyAlias);
+                var choices = availableAliases.Except(used, StringComparer.Ordinal).ToList();
+                var button = new Button
+                {
+                    Tag = "AddAlias:" + signal.Name, IsEnabled = !_root.ReadOnly && choices.Count > 0,
+                    Content = new PathIcon
+                    {
+                        Data = Geometry.Parse("M5,0 H7 V5 H12 V7 H7 V12 H5 V7 H0 V5 H5 Z"),
+                        Width = 12, Height = 12
+                    },
+                    Width = 24, Height = 26, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0),
+                    HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
+                };
+                var tip = choices.Count == 0
+                    ? "No more configured aliases are available for this event."
+                    : "Add an alias event. Type to filter the available aliases.";
+                ToolTip.SetTip(button, tip);
+                ToolTip.SetShowOnDisabled(button, true);
+                Avalonia.Automation.AutomationProperties.SetName(button, "Add alias for " + signal.Name);
+                var search = new TextBox
+                {
+                    Tag = "AliasSearch:" + signal.Name, Watermark = "Find an alias"
+                };
+                Avalonia.Automation.AutomationProperties.SetName(search, "Find an alias for " + signal.Name);
+                var aliases = new ListBox
+                {
+                    Tag = "AliasChoices:" + signal.Name, ItemsSource = choices, MaxHeight = 140
+                };
+                var noMatches = new TextBlock { Text = "No matching aliases.", IsVisible = false };
+                var add = new Button
+                {
+                    Tag = "ConfirmAlias:" + signal.Name, Content = "Add event", IsEnabled = false
+                };
+                var cancel = new Button { Tag = "CancelAlias:" + signal.Name, Content = "Cancel" };
+                var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                actions.Children.Add(add);
+                actions.Children.Add(cancel);
+                var editor = new StackPanel { Width = 220, Spacing = 6 };
+                editor.Children.Add(new TextBlock { Text = "Add alias event for " + signal.Name });
+                editor.Children.Add(search);
+                editor.Children.Add(aliases);
+                editor.Children.Add(noMatches);
+                editor.Children.Add(actions);
+                var flyout = new Flyout { Content = editor, Placement = PlacementMode.Right };
+                FlyoutBase.SetAttachedFlyout(button, flyout);
+                search.TextChanged += (_, _) =>
+                {
+                    var text = search.Text ?? "";
+                    var matches = choices.Where(alias => alias.Contains(text, StringComparison.OrdinalIgnoreCase)).ToList();
+                    aliases.ItemsSource = matches;
+                    noMatches.IsVisible = matches.Count == 0;
+                };
+                aliases.SelectionChanged += (_, _) => add.IsEnabled = aliases.SelectedItem is string;
+                button.Click += (_, _) =>
+                {
+                    search.Text = "";
+                    aliases.SelectedItem = null;
+                    flyout.ShowAt(port);
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (flyout.IsOpen) search.Focus();
+                    }, DispatcherPriority.Loaded);
+                };
+                cancel.Click += (_, _) => flyout.Hide();
+                add.Click += (_, _) =>
+                {
+                    if (aliases.SelectedItem is not string alias || !choices.Contains(alias, StringComparer.Ordinal)) return;
+                    flyout.Hide();
+                    Change("Add input alias event", graph =>
+                    {
+                        var target = EnsureNode(graph, node.Key);
+                        target.SignalAliasPorts ??= new Dictionary<string, List<string>>(StringComparer.Ordinal);
+                        if (!target.SignalAliasPorts.TryGetValue(signalKey, out var selected))
+                            target.SignalAliasPorts[signalKey] = selected = new List<string>();
+                        if (!selected.Contains(alias, StringComparer.Ordinal)) selected.Add(alias);
+                    });
+                };
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+                row.Children.Add(button);
+                Grid.SetColumn(port, 1);
+                row.Children.Add(port);
+                outputPorts.Children.Add(row);
+            }
+            else
+                outputPorts.Children.Add(port);
         }
         body.Children.Add(rows);
         var content = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
@@ -1634,7 +1818,9 @@ public partial class GraphPanel : UserControl, IDisposable
             var hiddenTarget = IsHiddenEndpoint(edge.Target);
             var start = default(Point);
             var end = default(Point);
-            if (!hiddenSource && !_outputs.TryGetValue((edge.Source, edge.Signal + ":" + edge.EventType), out start))
+            var alias = ConnectionAlias(_root.EventGraph, edge);
+            var outputKey = edge.Signal + ":" + edge.EventType + (alias.Length == 0 ? "" : "\u001f" + alias);
+            if (!hiddenSource && !_outputs.TryGetValue((edge.Source, outputKey), out start))
                 continue;
             if (!hiddenTarget && !(edge.Input == null
                     ? _handlerInputs.TryGetValue(edge, out end)
@@ -1706,6 +1892,9 @@ public partial class GraphPanel : UserControl, IDisposable
 
     private void Connect(string source, string signalKey, string target, string input = null)
     {
+        var separator = signalKey.IndexOf('\u001f');
+        var alias = separator < 0 ? "" : signalKey.Substring(separator + 1);
+        if (separator >= 0) signalKey = signalKey.Substring(0, separator);
         var signal = EventGraphModel.Signals(_root, source, _project).Single(item => EventGraphModel.SignalKey(item) == signalKey);
         var eventType = signal.EventType.FullName;
         if (input != null)
@@ -1724,19 +1913,23 @@ public partial class GraphPanel : UserControl, IDisposable
         Change("Connect event", graph =>
         {
             if (input != null && graph.Connections.Any(edge => edge.Source == source && edge.Signal == signal.Name &&
-                edge.EventType == eventType && edge.Target == target && edge.Input == input)) return;
+                edge.EventType == eventType && ConnectionAlias(graph, edge) == alias &&
+                edge.Target == target && edge.Input == input)) return;
+            var storedAlias = alias.Length != 0 || graph.GetNode(source)?.SignalAliases?.ContainsKey(signalKey) == true
+                ? alias : null;
             if (input != null)
             {
                 graph.Connections.Add(new EventConnection
                 {
-                    Source = source, Signal = signal.Name, EventType = eventType, Target = target, Input = input
+                    Source = source, Signal = signal.Name, SourceAlias = storedAlias, EventType = eventType, Target = target, Input = input
                 });
                 return;
             }
-            var name = CSharpIdentifier.Sanitize("On_" + Display(source) + "_" + signal.Name + "_" + Display(target));
+            var name = CSharpIdentifier.Sanitize("On_" + Display(source) + "_" + signal.Name +
+                (alias.Length == 0 ? "" : "_" + alias) + "_" + Display(target));
             var handler = name;
             for (var index = 2; graph.Connections.Any(edge => edge.Handler == handler) || graph.Handlers.Any(item => item.Name == handler); index++) handler = name + index;
-            graph.Connections.Add(new EventConnection { Source = source, Signal = signal.Name, EventType = eventType, Target = target, Handler = handler });
+            graph.Connections.Add(new EventConnection { Source = source, Signal = signal.Name, SourceAlias = storedAlias, EventType = eventType, Target = target, Handler = handler });
             graph.Handlers.Add(new EventGraphHandler
             {
                 Name = handler, EventType = eventType,

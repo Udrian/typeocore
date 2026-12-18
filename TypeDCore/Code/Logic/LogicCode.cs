@@ -4,7 +4,7 @@ using TypeD.Models.Data;
 namespace TypeDCore.Code.Logic
 {
     /// <summary>Generates the editable lifecycle methods of a logic component.</summary>
-    public partial class LogicCode : ComponentTypeCode
+    public partial class LogicCode : EventComponentCode
     {
         /// <inheritdoc/>
         public override Type TypeOBaseType => typeof(TypeOEngine.Typedeaf.Core.Logic);
