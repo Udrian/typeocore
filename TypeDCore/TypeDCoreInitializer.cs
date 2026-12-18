@@ -866,7 +866,7 @@ namespace TypeDCore
                 hook.Menu.Items.Add(
                     new MenuItem()
                     {
-                        Name = publicTargets.Any(node => !node.Public) ? "Make _Public" : "Make Pri_vate",
+                        Name = publicTargets.Any(node => !node.Public) ? "Make _Public" : "Make Pro_tected",
                         ClickParameter = "LoadedProject",
                         Click = (param) =>
                         {

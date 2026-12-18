@@ -21,8 +21,8 @@ namespace TypeDCore.Commands
             _nodeSelectionModel = resourceModel.Get<INodeSelectionModel>();
             _registration = resourceModel.Get<IEditorCommandRegistry>().Register(
                 "node.toggle-public",
-                "Toggle node public/private",
-                "Toggle whether the selected nodes are exposed to components that contain their component.",
+                "Toggle node public/protected",
+                "Toggle whether selected nodes are public to containing components or protected in generated code.",
                 "global",
                 null,
                 this,
@@ -63,10 +63,10 @@ namespace TypeDCore.Commands
 
             Apply(makePublic);
             _commandHistoryModel.Record(
-                makePublic ? "Make node public" : "Make node private",
+                makePublic ? "Make node public" : "Make node protected",
                 components.Count == 1
-                    ? $"Made {components[0].FullName} {(makePublic ? "public" : "private")}."
-                    : $"Made {components.Count} nodes {(makePublic ? "public" : "private")}.",
+                    ? $"Made {components[0].FullName} {(makePublic ? "public" : "protected")}."
+                    : $"Made {components.Count} nodes {(makePublic ? "public" : "protected")}.",
                 Undo,
                 () => Apply(makePublic));
         }

@@ -98,12 +98,11 @@ public class ComponentBaseTypeTests
 
         var output = GenerateSceneCode(scene);
 
-        Assert.Contains("child0.Logics.GetLogicByID<Game.Movement>", output);
+        Assert.Contains("this.Actor.Logics.GetLogicByID<Game.Movement>", output);
         Assert.Contains("child1.Pause = true;", output);
-        Assert.Contains("child0.Logics.GetLogicByID<Game.OldMovement>", output);
-        Assert.Contains("if (child2 != null) child0.Logics.Destroy(child2);", output);
-        Assert.Contains($"child0.Logics.Create<Game.NewMovement>(id: \"{added.ID}\");", output);
-        Assert.Contains("NewMovement = child3;", output);
+        Assert.Contains("this.Actor.Logics.GetLogicByID<Game.OldMovement>", output);
+        Assert.Contains("if (child2 != null) this.Actor.Logics.Destroy(child2);", output);
+        Assert.Contains($"this.NewMovement = this.Actor.Logics.Create<Game.NewMovement>(id: \"{added.ID}\");", output);
         Assert.DoesNotContain("public Game.Movement Movement", output);
     }
 
@@ -1103,32 +1102,109 @@ public class ComponentBaseTypeTests
     }
 
     [Fact]
-    public void PublicChildren_AreGeneratedOnlyForEntitiesAndDrawables()
+    public void ChildProperties_UsePublicOrProtectedVisibilityAndAreInitialized()
     {
-        var parent = Derive("Player", CoreComponent.EntityComponent());
+        var parent = Derive("Level", CoreComponent.SceneComponent());
         var publicEntity = Child("Weapon", CoreComponent.EntityComponent(), true);
         var publicDrawable = Child("Sprite", CoreComponent.DrawableComponent(), true);
-        var privateDrawable = Child("Shadow", CoreComponent.DrawableComponent(), false);
+        var protectedDrawable = Child("Shadow", CoreComponent.DrawableComponent(), false);
+        protectedDrawable.Properties.Add(new Property { Name = "Hidden", Type = typeof(bool), Value = true });
+        var protectedLogic = Child("Movement", CoreComponent.LogicComponent(), false);
         var publicScene = Child("Level", CoreComponent.SceneComponent(), true);
-        parent.Children.AddRange(new[] { publicEntity, publicDrawable, privateDrawable, publicScene });
+        parent.Children.AddRange(new[] { publicEntity, publicDrawable, protectedDrawable, protectedLogic, publicScene });
 
-        var names = GetPublicChildNames(new EntityCode(parent));
+        var output = GenerateSceneCode(parent);
 
-        Assert.Equal(new[] { "Sprite", "Weapon" }, names.Values.OrderBy(n => n).ToArray());
+        Assert.Contains("public Game.Weapon Weapon", output);
+        Assert.Contains("public Game.Sprite Sprite", output);
+        Assert.Contains("protected Game.Shadow Shadow", output);
+        Assert.Contains("protected Game.Movement Movement", output);
+        Assert.Matches(@"protected Game\.Shadow Shadow\s*\{\s*get;\s*private set;\s*\}", output);
+        Assert.Contains("this.Shadow = this.Drawables.Create<Game.Shadow>", output);
+        Assert.Contains("this.Shadow.Hidden = true;", output);
+        Assert.Contains("this.Movement = this.Logics.Create<Game.Movement>", output);
+        Assert.DoesNotContain("var child2 =", output);
+        Assert.DoesNotContain("var child3 =", output);
+        Assert.DoesNotContain("public Game.Level Level", output);
     }
 
     [Fact]
-    public void PublicChildren_OfDerivedEntityChildren_AreCollected()
+    public void ChildProperties_IncludeAddedNestedChildrenButNotDefinitionChildren()
     {
-        var parent = Derive("Level", CoreComponent.EntityComponent());
+        var parent = Derive("Level", CoreComponent.SceneComponent());
         var enemy = Child("Enemy", CoreComponent.EntityComponent(), true);
-        var enemySprite = Child("EnemySprite", CoreComponent.DrawableComponent(), true);
-        enemy.Children.Add(enemySprite);
+        var enemySprite = Child("EnemySprite", CoreComponent.DrawableComponent(), false);
+        var enemyData = Child("EnemyData", CoreComponent.EntityDataComponent(), false);
+        var inherited = Child("Inherited", CoreComponent.DrawableComponent(), false);
+        enemy.Children.AddRange(new[] { enemySprite, enemyData, inherited });
+        enemy.DefinitionChildren.Add(inherited);
         parent.Children.Add(enemy);
 
-        var names = GetPublicChildNames(new EntityCode(parent));
+        var output = GenerateSceneCode(parent);
 
-        Assert.Equal(new[] { "Enemy", "EnemySprite" }, names.Values.OrderBy(n => n).ToArray());
+        Assert.Contains("public Game.Enemy Enemy", output);
+        Assert.Contains("protected Game.EnemySprite EnemySprite", output);
+        Assert.Contains("this.EnemySprite = this.Enemy.Drawables.Create<Game.EnemySprite>", output);
+        Assert.Contains("protected Game.EnemyData EnemyData", output);
+        Assert.Contains("this.EnemyData = this.Enemy.CreateData<Game.EnemyData>", output);
+        Assert.DoesNotContain("Game.Inherited Inherited", output);
+    }
+
+    [Fact]
+    public void ChildProperties_DirectEntityDataUsesProtectedLookupAndStableUniqueNames()
+    {
+        var entity = Derive("Player", CoreComponent.EntityComponent());
+        var data = Child("Stats", CoreComponent.EntityDataComponent(), false);
+        data.Properties.Add(new Property { Name = "ID", Value = "stats", ReadOnly = true });
+        data.Properties.Add(new Property { Name = "Health", Type = typeof(int), Value = 50 });
+        var first = Child("Sprite", CoreComponent.DrawableComponent(), false);
+        var second = Child("Sprite", CoreComponent.DrawableComponent(), true);
+        entity.Children.AddRange(new[] { data, first, second });
+        var code = new TestEntityCode(entity);
+        code.GenerateEntity();
+
+        Assert.Contains("protected Game.Stats Stats", code.Output);
+        Assert.Contains("get => GetDataByID<Game.Stats>(\"stats\");", code.Output);
+        Assert.Contains("protected Game.Sprite Sprite", code.Output);
+        Assert.Contains("public Game.Sprite Sprite2", code.Output);
+        Assert.Contains("this.CreateData<Game.Stats>(\"stats\");", code.Output);
+        Assert.Contains("this.Stats.Health = 50;", code.Output);
+        Assert.Contains("this.Sprite = this.Drawables.Create<Game.Sprite>", code.Output);
+        Assert.Contains("this.Sprite2 = this.Drawables.Create<Game.Sprite>", code.Output);
+        Assert.DoesNotContain("var child", code.Output);
+    }
+
+    [Fact]
+    public void ChildProperties_UseThisQualifierWhenNameMatchesALocal()
+    {
+        var scene = Derive("Level", CoreComponent.SceneComponent());
+        var parent = Child("Actor", CoreComponent.EntityComponent(), false);
+        var inherited = Child("Inherited", CoreComponent.EntityComponent(), false);
+        inherited.Properties.Add(new Property { Name = "Pause", Type = typeof(bool), Value = true });
+        var added = Child("child1", CoreComponent.DrawableComponent(), false);
+        inherited.Children.Add(added);
+        parent.Children.Add(inherited);
+        parent.DefinitionChildren.Add(inherited);
+        scene.Children.Add(parent);
+
+        var output = GenerateSceneCode(scene);
+
+        Assert.Contains("var child1 = this.Actor.Entities.GetEntityByID", output);
+        Assert.Contains("this.child1 = child1.Drawables.Create<Game.child1>", output);
+    }
+
+    [Fact]
+    public void ChildProperties_UseLocalForDataWithEmptyId()
+    {
+        var entity = Derive("Player", CoreComponent.EntityComponent());
+        var data = Child("Stats", CoreComponent.EntityDataComponent(), false);
+        data.Properties.Add(new Property { Name = "Health", Type = typeof(int), Value = 50 });
+        entity.Children.Add(data);
+        var code = new TestEntityCode(entity);
+        code.GenerateEntity();
+
+        Assert.Contains("var child0 = this.CreateData<Game.Stats>(\"\");", code.Output);
+        Assert.Contains("child0.Health = 50;", code.Output);
     }
 
     [Fact]
@@ -1573,11 +1649,16 @@ public class ComponentBaseTypeTests
         return child;
     }
 
-    private static Dictionary<Component, string> GetPublicChildNames(ComponentTypeCode code)
+    private sealed class TestEntityCode(Component component) : EntityCode(component)
     {
-        var method = typeof(ComponentTypeCode).GetMethod("GetPublicChildNames", BindingFlags.NonPublic | BindingFlags.Instance)
-            ?? throw new InvalidOperationException("Could not find the public-child-name helper.");
-        return method.Invoke(code, null) as Dictionary<Component, string>
-            ?? throw new InvalidOperationException("The public-child-name helper returned an unexpected result.");
+        public string Output => TypeDFile.Output.ToString();
+
+        public void GenerateEntity()
+        {
+            TypeDFile.AutoGeneratedFile = false;
+            Writer.TargetFile = TypeDFile;
+            InitTypeDClass();
+            Generate();
+        }
     }
 }

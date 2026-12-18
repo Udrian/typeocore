@@ -55,6 +55,7 @@ public class ComponentCreationTests
         var derived = new Component { Namespace = "Game", ClassName = "FastMovement", BaseInheritedComponent = logic };
         var actor = new Component { Namespace = "Game", ClassName = "Actor", BaseInheritedComponent = CoreComponent.EntityComponent() };
         var child = new Component { Namespace = derived.Namespace, ClassName = derived.ClassName, BaseInheritedComponent = derived, Public = true };
+        child.Properties.Add(new Property { Name = "Pause", Type = typeof(bool), Value = true });
         actor.Children.Add(child);
         var scene = new Component { Namespace = "Game", ClassName = "Level", BaseInheritedComponent = CoreComponent.SceneComponent() };
         scene.Children.Add(new Component { Namespace = logic.Namespace, ClassName = logic.ClassName, BaseInheritedComponent = logic, Public = true });
@@ -71,7 +72,8 @@ public class ComponentCreationTests
         Assert.Contains("InternalInitialize();", generated);
         Assert.Contains("base.Initialize();", derivedGenerated);
         Assert.DoesNotContain("InternalInitialize();", derivedGenerated);
-        Assert.Contains($"this.Logics.Create<Game.FastMovement>(id: \"{child.ID}\");", actorGenerated);
+        Assert.Contains($"this.FastMovement = this.Logics.Create<Game.FastMovement>(id: \"{child.ID}\");", actorGenerated);
+        Assert.Contains("this.FastMovement.Pause = true;", actorGenerated);
         Assert.Contains("public Game.FastMovement FastMovement", actorGenerated);
         Assert.Contains("this.Logics.Create<Game.Movement>(id:", sceneGenerated);
 
