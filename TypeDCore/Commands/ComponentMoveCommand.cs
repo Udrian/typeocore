@@ -224,6 +224,7 @@ namespace TypeDCore.Commands
                 && !node.Removed
                 && node.ParentComponent != null
                 && !node.ParentComponent.ReadOnly
+                && (!node.IsInherited || node.Template?.CanOverrideInInstance != false)
                 && !ReferenceEquals(node, _nodeSelectionModel.OpenedComponent);
         }
 

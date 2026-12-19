@@ -65,6 +65,7 @@ public class ComponentBaseTypeTests
             Assert.True(new FilterHelperProbe(parent).Accepts(logic));
             Assert.True(parent.Template.CanAddChild(logic));
         }
+
         var game = CoreComponent.GameComponent();
         var gameFilter = new FilterHelper();
         game.Template.ChildrenFilter(gameFilter);
@@ -80,6 +81,36 @@ public class ComponentBaseTypeTests
 
         Assert.True(logic.Template.CanHaveChildren);
         Assert.False(logic.Template.CanAddChild(CoreComponent.EntityComponent()));
+    }
+
+    [Fact]
+    public void LogicStates_CanOnlyBeAddedUnderLogic()
+    {
+        var state = CoreComponent.LogicStateComponent();
+        var logic = CoreComponent.LogicComponent();
+        typeof(TypeD.Components.ComponentTemplate).GetProperty("Component").SetValue(logic.Template, logic);
+        Assert.True(new FilterHelperProbe(logic).Accepts(state));
+        Assert.True(logic.Template.CanAddChild(state));
+        Assert.False(state.Template.CanHaveChildren);
+
+        foreach (var parent in new[] { CoreComponent.EntityComponent(), CoreComponent.SceneComponent(), CoreComponent.GameComponent() })
+        {
+            typeof(TypeD.Components.ComponentTemplate).GetProperty("Component").SetValue(parent.Template, parent);
+            Assert.False(new FilterHelperProbe(parent).Accepts(state));
+            Assert.False(parent.Template.CanAddChild(state));
+        }
+
+        var owner = CoreComponent.EntityComponent();
+        typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(logic, owner);
+        Assert.False(logic.Template.CanAddChild(state));
+        logic.Children.Add(state);
+        logic.DefinitionChildren.Add(state);
+        typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(state, logic);
+        typeof(TypeD.Components.ComponentTemplate).GetProperty("Component").SetValue(state.Template, state);
+        Assert.True(logic.Template.CanAddChild(state)); // An existing removed state can be restored.
+        Assert.True(state.IsInherited);
+        Assert.False(state.Template.CanOverrideInInstance);
+        Assert.True(state.IsPropertyReadOnly(new Property { Name = "InitiallyActive" }));
     }
 
     [Fact]

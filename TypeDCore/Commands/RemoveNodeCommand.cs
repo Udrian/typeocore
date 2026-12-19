@@ -50,7 +50,8 @@ namespace TypeDCore.Commands
                 selected.Add(_nodeSelectionModel.SelectedNode);
 
             var candidates = selected
-                .Where(node => !ReferenceEquals(node, _nodeSelectionModel.OpenedComponent) && node.ParentComponent != null && !node.Removed)
+                .Where(node => !ReferenceEquals(node, _nodeSelectionModel.OpenedComponent) && node.ParentComponent != null && !node.Removed
+                    && (!node.IsInherited || node.Template?.CanOverrideInInstance != false))
                 .ToList();
             return candidates.Where(node => !candidates.Any(other => !ReferenceEquals(other, node) && IsWithin(node, other))).ToList();
         }

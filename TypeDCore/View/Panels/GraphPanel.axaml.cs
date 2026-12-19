@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using TypeD.Helpers;
 using TypeD.Models;
 using TypeD.Models.Data;
@@ -26,7 +27,7 @@ namespace TypeDCore.View.Panels;
 /// <summary>Edits a component's event connections as a graph.</summary>
 public partial class GraphPanel : UserControl, IDisposable
 {
-    private sealed record Node(string Key, string Label, Component Component, EventRepeaterKind? Repeater = null);
+    private sealed record Node(string Key, string Label, Component Component, EventRepeaterKind? Repeater = null, bool CustomCondition = false);
     private sealed record OutputPort(EventGraphSignal Signal, string Alias);
     private sealed class ContextMenuModel(Project project) : ViewModelBase
     {
@@ -153,6 +154,7 @@ public partial class GraphPanel : UserControl, IDisposable
         Add("AddPassThroughButton", "Add pass-through repeater", "M3,10 H15 V6 L22,12 L15,18 V14 H3 Z", () => AddRepeater(EventRepeaterKind.PassThrough), 4);
         Add("AddAndRepeaterButton", "Add AND repeater", "M3,4 H11 C17,4 21,7 21,12 C21,17 17,20 11,20 H3 Z M6,7 V17 H11 C15,17 18,15 18,12 C18,9 15,7 11,7 Z", () => AddRepeater(EventRepeaterKind.And));
         Add("AddOrRepeaterButton", "Add OR repeater", "M3,4 C6,8 6,16 3,20 H10 C16,20 20,17 22,12 C20,7 16,4 10,4 Z M8,7 C9,10 9,14 8,17 H10 C14,17 17,15 19,12 C17,9 14,7 10,7 Z", () => AddRepeater(EventRepeaterKind.Or));
+        Add("AddConditionRepeaterButton", "Add condition repeater", "M4,4 H20 V20 H4 Z M8,9 H16 V11 H8 Z M8,14 H13 V16 H8 Z", AddConditionRepeater, 4);
         _toolbars.Add(toolbar);
         UpdateToolbars();
         return toolbar;
@@ -208,9 +210,19 @@ public partial class GraphPanel : UserControl, IDisposable
     private void PublicStateChanged(ComponentPublicStateChangedHook hook) => Changed(hook.Parent);
     private void GraphChanged(EventGraphChangedHook hook) => OnUI(() =>
     {
-        if (_root != null && EventGraphModel.Components(_root)
-            .Any(pair => pair.Component.FullName == hook.Component?.FullName))
-            Refresh();
+        if (_root == null || hook.Component == null) return;
+        var changed = false;
+        foreach (var (_, component) in EventGraphModel.Components(_root))
+            for (var declaring = component; declaring != null; declaring = declaring.BaseInheritedComponent)
+            {
+                if (declaring.FullName != hook.Component.FullName) continue;
+                changed = true;
+                if (ReferenceEquals(declaring, hook.Component)) continue;
+                var contract = new EventGraph(hook.Component.EventGraph);
+                declaring.EventGraph.Inputs = contract.Inputs;
+                declaring.EventGraph.Emitters = contract.Emitters;
+            }
+        if (changed) Refresh();
     });
     private void NodePropertyChanged(PropertyChangedHook hook)
     {
@@ -289,6 +301,8 @@ public partial class GraphPanel : UserControl, IDisposable
                 : pair.Component.Name + " : " + pair.Component.ClassName + " (" + pair.Key + ")", pair.Component)).ToList();
         nodes.AddRange(_root.EventGraph.Nodes.Where(node => node.Repeater.HasValue)
             .Select(node => new Node(node.Key, RepeaterLabel(node.Repeater.Value), null, node.Repeater)));
+        nodes.AddRange(_root.EventGraph.Nodes.Where(node => node.CustomConditionName != null)
+            .Select(node => new Node(node.Key, "Condition repeater", null, CustomCondition: true)));
         nodes.Add(new Node(EventGraph.GlobalKey, "Global", null));
         // Keep broken endpoints visible so connections remain inspectable and removable after a tree edit.
         foreach (var key in _root.EventGraph.Connections.SelectMany(edge => new[] { edge.Source, edge.Target })
@@ -561,7 +575,10 @@ public partial class GraphPanel : UserControl, IDisposable
     {
         try
         {
-            var inputs = EventGraphModel.Inputs(_root, key, _project);
+            var inputs = EventGraphModel.Inputs(_root, key, _project).ToList();
+            foreach (var edge in AllConnections().Where(edge => edge.Target == key && edge.Input?.StartsWith("$state:", StringComparison.Ordinal) == true))
+                if (inputs.All(input => input.Name != edge.Input))
+                    inputs.Add(EventGraphModel.ConnectionInput(_root, edge, _project));
             return (_root.EventGraph.GetNode(key)?.ConnectedEventsOnly == true
                 ? inputs.Where(input => AllConnections().Any(edge => edge.Target == key && edge.Input == input.Name))
                 : inputs).ToList();
@@ -678,6 +695,15 @@ public partial class GraphPanel : UserControl, IDisposable
         var y = _camera.Y + GraphViewport.Bounds.Height / (2 * _camera.Zoom) - 60;
         Change("Add " + RepeaterLabel(kind) + " event repeater", graph =>
             graph.Nodes.Add(new EventGraphNode { Key = key, Repeater = kind, X = x, Y = y }));
+    }
+
+    private void AddConditionRepeater()
+    {
+        var key = "$condition-" + Guid.NewGuid().ToString("N");
+        var x = _camera.X + GraphViewport.Bounds.Width / (2 * _camera.Zoom) - NodeWidth / 2;
+        var y = _camera.Y + GraphViewport.Bounds.Height / (2 * _camera.Zoom) - 60;
+        Change("Add condition repeater", graph =>
+            graph.Nodes.Add(new EventGraphNode { Key = key, CustomConditionName = "Condition", X = x, Y = y }));
     }
 
     private static string RepeaterLabel(EventRepeaterKind kind) => kind switch
@@ -901,7 +927,7 @@ public partial class GraphPanel : UserControl, IDisposable
         var stored = _root.EventGraph.GetNode(node.Key);
         var layoutLocked = IsNodeLayoutLocked(node.Key);
         var handlers = HandlerConnections(node.Key);
-        var hasPorts = node.Component != null || node.Repeater.HasValue;
+        var hasPorts = node.Component != null || node.Repeater.HasValue || node.CustomCondition;
         var width = Math.Max(MinNodeWidth, stored?.Width ?? NodeWidth);
         var minimumHeight = 66 + 28 * Math.Max(events.Count, inputs.Count + handlers.Count) + ResizeGripSize;
         var height = Math.Max(minimumHeight, stored?.Height ?? minimumHeight);
@@ -947,7 +973,7 @@ public partial class GraphPanel : UserControl, IDisposable
         var header = new Border
         {
             Background = node.Key == EventGraph.SelfKey ? OpenedNodeColor
-                : node.Repeater.HasValue ? RepeaterNodeColor
+                : node.Repeater.HasValue || node.CustomCondition ? RepeaterNodeColor
                 : EventGraph.IsConnectorKey(node.Key) ? ExternalNodeColor : ChildNodeColor,
             Padding = new Thickness(6, 4), Height = 36,
             Child = heading
@@ -963,9 +989,7 @@ public partial class GraphPanel : UserControl, IDisposable
             e.Pointer.Capture(GraphViewport);
             e.Handled = true;
         };
-        if (node.Component != null)
-            header.ContextMenu = CreateComponentContextMenu(header, node.Component);
-        else if (node.Repeater.HasValue)
+        if (node.Component == null && node.Repeater.HasValue)
         {
             var choices = new List<(string Value, string Label)>
             {
@@ -1030,8 +1054,21 @@ public partial class GraphPanel : UserControl, IDisposable
             });
             header.ContextMenu = CreateContextMenu(header, outputMenu, remove);
         }
+        else if (node.CustomCondition)
+        {
+            var remove = new MenuItem { Header = "Delete condition repeater", IsEnabled = !_root.ReadOnly };
+            remove.Click += (_, _) => Change("Delete condition repeater", graph =>
+            {
+                graph.Connections.RemoveAll(edge => edge.Source == node.Key || edge.Target == node.Key);
+                graph.Nodes.RemoveAll(item => item.Key == node.Key && item.CustomConditionName != null);
+                foreach (var group in graph.Groups)
+                    group.Nodes.RemoveAll(key => key == node.Key);
+            });
+            header.ContextMenu = CreateContextMenu(header, remove);
+        }
         body.Children.Add(header);
-        if (!EventGraph.IsConnectorKey(node.Key) && node.Component != null)
+        if (!EventGraph.IsConnectorKey(node.Key) && node.Component != null &&
+            !node.Component.IsBasedOn(typeof(TypeOEngine.Typedeaf.Core.LogicStateDefinition)))
         {
             body.Children.Add(new TextBlock { Text = "> New Handle", Height = 28, Padding = new Thickness(6), Foreground = Brushes.LightGreen });
             _inputs[(node.Key, null)] = position + new Vector(0, 50);
@@ -1053,6 +1090,37 @@ public partial class GraphPanel : UserControl, IDisposable
             ToolTip.SetTip(outputLabel, description + " (use the header button or right-click the header to change)");
             body.Children.Add(outputLabel);
         }
+        else if (node.CustomCondition)
+        {
+            var name = new TextBox
+            {
+                Text = stored.CustomConditionName, Height = 28, Padding = new Thickness(6, 2),
+                IsReadOnly = _root.ReadOnly
+            };
+            ToolTip.SetTip(name, "Condition name. Implement " + EventGraphModel.ConditionMethodName(_root, stored) + "() in the component's user source.");
+            void SaveName()
+            {
+                var value = name.Text?.Trim();
+                if (string.IsNullOrEmpty(value))
+                {
+                    ValidationMessage.Text = "A condition name is required.";
+                    name.Text = stored.CustomConditionName;
+                    return;
+                }
+                if (value != stored.CustomConditionName)
+                    Change("Rename condition repeater", graph => graph.GetNode(node.Key).CustomConditionName = value);
+            }
+            name.LostFocus += (_, _) => SaveName();
+            name.KeyDown += (_, e) =>
+            {
+                if (e.Key != Key.Enter) return;
+                e.Handled = true;
+                SaveName();
+            };
+            body.Children.Add(name);
+        }
+        else if (node.Component != null)
+            body.Children.Add(new TextBlock { Text = "Logic state", Height = 28, Padding = new Thickness(6) });
         else
             body.Children.Add(new TextBlock { Text = "External event source", Height = 28, Padding = new Thickness(6) });
         var rows = new Grid
@@ -1070,11 +1138,11 @@ public partial class GraphPanel : UserControl, IDisposable
             var port = new TextBlock
             {
                 Tag = (object)input.Definition ?? input,
-                Text = "> " + input.Name + (input.EventType == null ? "" : " : " + ShortName(input.EventType.FullName)),
+                Text = "> " + (input.Label ?? input.Name) + (input.EventType == null ? "" : " : " + ShortName(input.EventType.FullName)),
                 Height = 28, Padding = new Thickness(6), Foreground = Brushes.LightGreen,
                 Background = Brushes.Transparent, TextTrimming = TextTrimming.CharacterEllipsis
             };
-            ToolTip.SetTip(port, input.Name + ": " + (input.EventType?.FullName ?? "Accepts any event payload"));
+            ToolTip.SetTip(port, (input.Label ?? input.Name) + ": " + (input.EventType?.FullName ?? "Accepts any event payload"));
             _inputs[(node.Key, input.Name)] = position + new Vector(0, 78 + index * 28);
             var remove = new MenuItem
             {
@@ -1315,6 +1383,8 @@ public partial class GraphPanel : UserControl, IDisposable
             Background = new SolidColorBrush(Color.Parse("#252A32")),
             BorderBrush = Brushes.SlateGray, BorderThickness = new Thickness(1), Child = content
         };
+        if (node.Component != null)
+            header.ContextMenu = CreateComponentContextMenu(header, node.Component, box);
         grip.PointerPressed += (_, e) =>
         {
             if (_root.ReadOnly || layoutLocked || _panning || !e.GetCurrentPoint(GraphCanvas).Properties.IsLeftButtonPressed) return;
@@ -1331,7 +1401,7 @@ public partial class GraphPanel : UserControl, IDisposable
         _boxes[node.Key] = box;
     }
 
-    private ContextMenu CreateComponentContextMenu(Control header, Component component)
+    private ContextMenu CreateComponentContextMenu(Control header, Component component, Control body)
     {
         var menu = CreateContextMenu(header);
         menu.PlacementTarget = header;
@@ -1341,10 +1411,8 @@ public partial class GraphPanel : UserControl, IDisposable
         {
             if (ReferenceEquals(_componentMenu, menu)) _componentMenu = null;
         };
-        menu.Opening += async (_, e) =>
+        async Task Prepare()
         {
-            if (prepared) return;
-            e.Cancel = true;
             if (preparing) return;
             preparing = true;
             try
@@ -1377,6 +1445,21 @@ public partial class GraphPanel : UserControl, IDisposable
                     Menu = new TypeD.View.Menu()
                 };
                 _hooks.Shoot(hook);
+                var definition = ReferenceEquals(component, root) ? root :
+                    _resources.Get<IComponentProvider>().Load(_project, component.FullName);
+                foreach (var emitter in new[] { false, true })
+                {
+                    var add = new MenuItem
+                    {
+                        Header = emitter ? "Add event emitter..." : "Add event handler...",
+                        IsEnabled = definition is { ReadOnly: false } && definition.Template?.Code is EventComponentCode
+                    };
+                    if (!add.IsEnabled)
+                        ToolTip.SetTip(add, "Events can only be declared on an editable project component definition.");
+                    add.Click += async (_, _) => await AddComponentEventDialog(definition, emitter);
+                    menu.Items.Add(add);
+                }
+                if (hook.Menu.Items.Count != 0) menu.Items.Add(new Separator());
                 ViewHelper.InitContextMenu(menu, hook.Menu, new ContextMenuModel(_project));
                 if (menu.Items.Count == 0) return;
                 prepared = true;
@@ -1389,8 +1472,111 @@ public partial class GraphPanel : UserControl, IDisposable
                 }
             }
             finally { preparing = false; }
+        }
+        menu.Opening += async (_, e) =>
+        {
+            if (prepared) return;
+            e.Cancel = true;
+            await Prepare();
+        };
+        body.ContextRequested += async (_, e) =>
+        {
+            if (e.Handled || e.Source is Visual source &&
+                (ReferenceEquals(source, header) || header.IsVisualAncestorOf(source))) return;
+            e.Handled = true;
+            menu.PlacementRect = e.TryGetPosition(header, out var point) ? new Rect(point, default(Size)) : null;
+            await Prepare();
         };
         return menu;
+    }
+
+    private async Task AddComponentEventDialog(Component definition, bool emitter)
+    {
+        if (TopLevel.GetTopLevel(this) is not Window owner)
+        {
+            _resources.Get<ILogModel>().Log("An event authoring dialog requires an editor window.");
+            return;
+        }
+        var events = EventGraphModel.EventTypes();
+        var name = new TextBox { Name = "EventMemberName", PlaceholderText = "C# member name" };
+        var search = new TextBox { Name = "EventTypeSearch", PlaceholderText = "Search event payload types" };
+        var types = new ListBox
+        {
+            Name = "EventPayloadTypes", Height = 220, ItemsSource = events.Select(type => type.FullName).ToList()
+        };
+        var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
+        var add = new Button { Name = "AddEventMember", Content = "_Add", IsDefault = true };
+        var cancel = new Button { Content = "_Cancel", IsCancel = true };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(add);
+        var content = new StackPanel { Margin = new Thickness(16), Spacing = 8 };
+        content.Children.Add(new TextBlock { Text = "Component: " + definition.FullName });
+        content.Children.Add(new TextBlock { Text = emitter ? "Emitter name" : "Handler name" });
+        content.Children.Add(name);
+        content.Children.Add(search);
+        content.Children.Add(types);
+        content.Children.Add(error);
+        content.Children.Add(buttons);
+        var dialog = new Window
+        {
+            Title = emitter ? "Add Event Emitter" : "Add Event Handler", Width = 520,
+            SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = content
+        };
+        search.TextChanged += (_, _) => types.ItemsSource = events
+            .Where(type => type.FullName.Contains(search.Text ?? "", StringComparison.OrdinalIgnoreCase))
+            .Select(type => type.FullName).ToList();
+        types.SelectionChanged += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(name.Text) && types.SelectedItem is string selected)
+                name.Text = CSharpIdentifier.Sanitize((emitter ? "" : "On") + ShortName(selected));
+        };
+        cancel.Click += (_, _) => dialog.Close(false);
+        add.Click += (_, _) =>
+        {
+            try
+            {
+                if (types.SelectedItem is not string payload)
+                    throw new InvalidOperationException("Select an event payload type.");
+                AddComponentEvent(definition, name.Text?.Trim(), payload, emitter);
+                dialog.Close(true);
+            }
+            catch (InvalidOperationException exception)
+            {
+                error.Text = exception.Message;
+                _resources.Get<ILogModel>().Log(exception.Message);
+            }
+        };
+        await dialog.ShowDialog<bool>(owner);
+    }
+
+    private void AddComponentEvent(Component definition, string name, string eventType, bool emitter)
+    {
+        if (definition == null || definition.ReadOnly || definition.Template?.Code is not EventComponentCode)
+            throw new InvalidOperationException("Events can only be declared on an editable project component definition.");
+        var before = new EventGraph(definition.EventGraph);
+        var after = new EventGraph(before);
+        var port = new EventGraphPort { Name = name, EventType = eventType };
+        (emitter ? after.Emitters : after.Inputs).Add(port);
+        if (!emitter)
+            after.Handlers.Add(new EventGraphHandler { Name = EventGraphModel.HandlerMethodName(name), EventType = eventType });
+        definition.EventGraph = after;
+        try { EventGraphModel.Validate(definition, _project); }
+        finally { definition.EventGraph = before; }
+        void Apply(EventGraph graph)
+        {
+            var restored = new EventGraph(graph);
+            restored.Handlers.AddRange(definition.EventGraph.Handlers
+                .Where(handler => restored.Handlers.All(existing => existing.Name != handler.Name)));
+            definition.EventGraph = restored;
+            _resources.Get<IComponentProvider>().Save(_project, definition);
+            _resources.Get<IProjectModel>().SaveCode(definition.Template.Code);
+            _hooks.Shoot(new EventGraphChangedHook { Component = definition });
+        }
+        var title = emitter ? "Add event emitter" : "Add event handler";
+        Apply(after);
+        _resources.Get<ICommandHistoryModel>().Record(title, title + " in " + definition.FullName, () => Apply(before), () => Apply(after));
     }
 
     private static ContextMenu CreateContextMenu(Control owner, params MenuItem[] items)

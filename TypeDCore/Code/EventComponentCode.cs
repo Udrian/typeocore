@@ -7,17 +7,29 @@ using TypeDCore.Components;
 namespace TypeDCore.Code;
 
 /// <summary>Generates owned event subscriptions and partial handlers after component children are created.</summary>
-public abstract class EventComponentCode : ComponentTypeCode
+public abstract partial class EventComponentCode : ComponentTypeCode
 {
     /// <summary>Creates code generation for an event-enabled component.</summary>
     protected EventComponentCode(Component component) : base(component)
     {
         TypeDFile.DynamicFunctions = () => Handlers()
-            .Select(handler => new Function($"partial void {handler.Name}({Parameters(handler)})")).ToList();
+            .Select(handler => new Function($"partial void {handler.Name}({Parameters(handler)})"))
+            .Concat(Component.EventGraph.Inputs.Select(input => new Function(
+                $"public void {input.Name}({EventGraphModel.PayloadTypeName(input.EventType)} e)",
+                () => Writer.AddLine($"{EventGraphModel.HandlerMethodName(input.Name)}(e);"))
+            {
+                Attributes = new List<string> { "[global::TypeOEngine.Typedeaf.Core.Attributes.TypeOEventHandler]" }
+            })).ToList();
         var inheritedProperties = TypeDFile.DynamicProperties;
         TypeDFile.DynamicProperties = () =>
         {
             var properties = inheritedProperties?.Invoke() ?? new List<Codalyzer.Property>();
+            properties.AddRange(Component.EventGraph.Emitters.Select(emitter => new Codalyzer.Property(
+                $"public global::TypeOEngine.Typedeaf.Core.Engine.Events.EventSignal<{EventGraphModel.PayloadTypeName(emitter.EventType)}> {emitter.Name}",
+                writer => { writer.AddLine("get;"); writer.AddLine("private set;"); })
+            {
+                Attributes = new List<string> { "[global::TypeOEngine.Typedeaf.Core.Attributes.TypeOEvent]" }
+            }));
             var services = ServiceTypes();
             for (var i = 0; i < services.Count; i++)
                 properties.Add(new Codalyzer.Property($"private global::{services[i]} __typeDGraphService{i}")
@@ -44,7 +56,10 @@ public abstract class EventComponentCode : ComponentTypeCode
                 : (EventGraphModel.FindComponent(Component, connection.Target)
                     ?? throw new InvalidOperationException($"Event target '{connection.Target}' no longer exists.")).FullName
         });
-        return active.Concat(Component.EventGraph.Handlers).DistinctBy(handler => handler.Name);
+        return active.Concat(Component.EventGraph.Inputs.Select(input => new EventGraphHandler
+        {
+            Name = EventGraphModel.HandlerMethodName(input.Name), EventType = input.EventType
+        })).Concat(Component.EventGraph.Handlers).DistinctBy(handler => handler.Name);
     }
 
     private static string Parameters(EventGraphHandler handler)
@@ -55,6 +70,12 @@ public abstract class EventComponentCode : ComponentTypeCode
     public override void Save()
     {
         base.Save();
+        SaveHandlers();
+        SaveGraphMethods();
+    }
+
+    private void SaveHandlers()
+    {
         var handlers = Handlers().ToList();
         if (handlers.Count == 0) return;
         var path = FilePath();
@@ -125,6 +146,14 @@ public abstract class EventComponentCode : ComponentTypeCode
         }
 
         var repeaters = new Dictionary<string, string>();
+        var conditions = new Dictionary<string, string>();
+        var conditionNames = EventGraphMethodNames.Conditions(Component);
+        foreach (var node in Component.EventGraph.Nodes.Where(node => node.CustomConditionName != null))
+        {
+            var variable = $"eventCondition{conditions.Count}";
+            Writer.AddLine($"var {variable} = new global::TypeOEngine.Typedeaf.Core.Engine.Events.ConditionRepeater(Events, {conditionNames[node]});");
+            conditions.Add(node.Key, variable);
+        }
         foreach (var node in Component.EventGraph.Nodes.Where(node => node.Repeater.HasValue))
         {
             var payloadType = EventGraphModel.RepeaterEventType(Component, node.Key);
@@ -138,9 +167,20 @@ public abstract class EventComponentCode : ComponentTypeCode
         foreach (var connection in Component.EventGraph.Connections)
         {
             var targetIsRepeater = repeaters.TryGetValue(connection.Target, out var repeaterTarget);
-            var target = targetIsRepeater ? repeaterTarget : Reference(connection.Target);
+            var targetIsCondition = conditions.TryGetValue(connection.Target, out var conditionTarget);
+            var input = connection.Input == null ? null : EventGraphModel.ConnectionInput(Component, connection, Project);
+            var stateTarget = input?.StateId != null &&
+                EventGraphModel.FindComponent(Component, connection.Target)?.IsBasedOn(typeof(TypeOEngine.Typedeaf.Core.LogicStateDefinition)) == true;
+            var stateParent = stateTarget
+                ? (connection.Target.Contains('/') ? connection.Target.Substring(0, connection.Target.LastIndexOf('/')) : "")
+                : connection.Target;
+            var target = targetIsRepeater ? repeaterTarget : targetIsCondition ? conditionTarget : Reference(stateParent);
             var call = targetIsRepeater
                 ? $"{target}.AcceptEvent({Literal(connection.Input)}, e);"
+                : targetIsCondition
+                    ? $"{target}.Trigger();"
+                : input?.StateId != null
+                    ? $"{target}.{input.StateAction}State({Literal(input.StateId)});"
                 : connection.Input != null
                     ? $"{target}.Events.HandleInput({Literal(connection.Input)}, e);"
                     : connection.Target == EventGraph.SelfKey
@@ -160,6 +200,8 @@ public abstract class EventComponentCode : ComponentTypeCode
             }
             if (repeaters.TryGetValue(connection.Source, out var repeaterSource))
                 Writer.AddLine($"{repeaterSource}.Repeated += e => {{ {call} }};");
+            else if (conditions.TryGetValue(connection.Source, out var conditionSource))
+                Writer.AddLine($"{conditionSource}.BecameTrue += e => {{ {call} }};");
             else if (connection.Source == EventGraph.GlobalKey)
                 Writer.AddLine($"Events.SubscribeGlobal<{eventType}>({signalName}, e => {{ {call} }});");
             else

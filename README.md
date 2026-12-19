@@ -3,8 +3,8 @@
 ## Logic components
 
 Select Logic when creating a component type in TypeDitor. Logic components derive
-from `TypeOEngine.Typedeaf.Core.Logic`, can be children of Entities, Scenes or the Game
-(including derived types), and cannot have children themselves.
+from `TypeOEngine.Typedeaf.Core.Logic` and can be children of Entities, Scenes or the Game
+(including derived types). A Logic can contain service references and logic states.
 Implement `Update(double dt)`, `InternalInitialize()` and `Cleanup()` in the
 editable source file. Derived logic types call their base lifecycle methods.
 Designer-managed initialization applies properties in the generated partial file.
@@ -13,6 +13,43 @@ Child logic is created through the parent's `Logics` manager and the context's
 `CreateLogic` path, with stable component IDs. Public logic children are exposed
 as generated properties, and inherited logic children support property overrides
 and removal. `Pause` skips updates without removing the logic.
+
+Add a **LogicStateDefinition** child to a Logic and set its name and
+**InitiallyActive** property. Multiple states can be active independently. The
+states are authored on the Logic definition, not added, removed or overridden
+on its instances inside another component. The
+Logic's editable source receives enter, update and exit methods for each state;
+their names use the state's name, with numeric suffixes for duplicates.
+The existing Logic `Update` runs first, followed by each active state's update.
+Pausing the Logic skips both. Initially active states enter after initialization,
+and active states exit when the Logic is destroyed.
+The Logic's **OnUpdated** graph output fires after each Logic update and its
+active-state updates. It does not fire
+on frames where the Logic was already paused.
+
+In the Logic's Graph, wire events (including existing event repeaters) to a
+state's **Activate**, **Deactivate**, or **Toggle** input. State transitions are
+not automatically exposed on containing Logic nodes. Add a named event handler
+to the Logic instead and implement the desired transition in its user code.
+Previously wired state-transition connections remain supported.
+The same transitions are available in code through `ActivateState`,
+`DeactivateState`, and `ToggleState`, using the state's ID.
+
+In any supported component Graph (Entity, Scene, Logic, Drawable or EntityData),
+use **Add condition repeater** to create and name a condition node.
+Implement the generated `bool` method in that component's editable
+source; the node's name field tooltip identifies the method. Its **BecameTrue**
+output can connect to a state input or another event input. The method is
+evaluated only when an event reaches **Trigger**. Every true evaluation emits
+an output, including consecutive true evaluations; false evaluations emit nothing.
+There is no automatic per-frame evaluation. To check a Logic condition every
+update, explicitly connect **OnUpdated** to **Trigger**. Explicit triggers also
+work while the owning component is paused.
+Renaming or removing a node does not delete its method implementation.
+State and condition methods use readable names (for example `State_Walk_Enter`
+and `Condition_CanWalk`). Duplicate names receive suffixes starting at 2.
+Renaming updates the methods and references in the component's editable source while
+preserving their bodies. Generated method tracking comments should be retained.
 
 ## Runtime dependency injection
 
@@ -95,16 +132,16 @@ Destroying logic does not destroy its parent's data.
 ### Editor event graph
 
 Open **View > Panels > Graph**, then open or focus an Entity, Scene,
-Drawable, or EntityData component. The graph shows the component, its direct
+Logic, Drawable, or EntityData component. The graph shows the component, its direct
 children, and accessible descendants of child instances.
 
 - Node titles show the component icon and name first, with its type and ID
-  path afterward. Each node lists only its public, inherited `EventSignal<T>`
-  properties marked with `[TypeOEvent]`, even without connections. Ports show the
+  path afterward. Each node lists its public, inherited `EventSignal<T>`
+  properties marked with `[TypeOEvent]` and graph-authored emitters, even without connections. Ports show the
   property name and payload type; tooltips show the global or local scope.
-  Build the game after adding or changing signal properties so the editor can
-  discover them; before a class is built, only its loaded base class's signals
-  are available. Each node's visibility button uses a list icon for all events
+  Build the game after adding or changing signal properties by hand so the editor can
+  discover them; graph-authored ports are available before a class is built,
+  alongside its loaded base class's signals. Each node's visibility button uses a list icon for all events
   and a filter icon for connected events only. Its tooltip describes the current
   mode and what clicking will do. This per-node setting is saved with the
   layout and supports undo/redo; hiding ports never removes connections.
@@ -117,6 +154,19 @@ children, and accessible descendants of child instances.
   payload type and derived types. Incompatible connections are rejected.
   Right-click an input to disconnect its incoming connections. Connected-only
   mode filters both inputs and outputs.
+- Right-click a component node and choose **Add event handler...** or
+  **Add event emitter...**. Select any available `TypeOEvent` payload type and
+  enter a unique C# member name. On child nodes this edits the reusable component
+  definition, not just the current instance; built-in and read-only definitions
+  cannot be edited. The ports appear immediately without rebuilding the game.
+  Undo and redo are supported.
+- A named handler generates a public `[TypeOEventHandler]` method in the
+  designer-managed `.TypeD.cs` file and a `Handle_<Name>(e)` partial-method body
+  in the component's user `.cs` file. Implement the response there and wire
+  outputs to its named input. An emitter generates a public `[TypeOEvent]`
+  `EventSignal<T>` property in `.TypeD.cs`; emit it from user code with
+  `<Name>.Emit(e)` or queue it with `<Name>.Queue(e)`. Handler implementations
+  are preserved when an addition is undone.
 - `IDrawable` exposes **Hide** and **Show**, which change `Hidden`. `IUpdatable`
   exposes **Pause** and **Unpause**, which change `Pause`. These inputs do not
   prevent queued events from resuming a paused target.

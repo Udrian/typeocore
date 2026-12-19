@@ -1,4 +1,5 @@
 ﻿using TypeOEngine.Typedeaf.Core.Collections;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Interfaces;
 
 namespace TypeOEngine.Typedeaf.Core
@@ -25,6 +26,13 @@ namespace TypeOEngine.Typedeaf.Core
                     if(!updatable.Pause)
                     {
                         updatable.Update(dt);
+                        if (updatable is Logic logic)
+                        {
+                            if (!logic.Pause)
+                                logic.UpdateStates(dt);
+                            if (logic.Initialized)
+                                logic.OnUpdated.Emit(new TypeOEvent { Sender = logic });
+                        }
                     }
                 }
 

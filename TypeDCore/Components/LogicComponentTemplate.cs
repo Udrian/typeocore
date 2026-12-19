@@ -10,13 +10,14 @@ namespace TypeDCore.Components
     {
         /// <inheritdoc/>
         public override bool CanAddChild(Component child) =>
-            child.Template is IGameServiceTemplate && base.CanAddChild(child);
+            (child.Template is IGameServiceTemplate || child.IsBasedOn(typeof(TypeOEngine.Typedeaf.Core.LogicStateDefinition)))
+                && base.CanAddChild(child);
 
         /// <inheritdoc/>
         public override void ChildrenFilter(FilterHelper filter)
         {
-            if (!GameComponentTemplate.AddServiceFilters(filter))
-                filter.ExcludeAll = true;
+            filter.Filters += $"{typeof(TypeOEngine.Typedeaf.Core.LogicStateDefinition).FullName};";
+            GameComponentTemplate.AddServiceFilters(filter);
         }
     }
 }

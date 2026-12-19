@@ -11,6 +11,7 @@ using TypeD.Models.Data.Hooks;
 using TypeD.Models.Interfaces;
 using TypeD.Models.Providers.Interfaces;
 using TypeDCore.Code.Entity;
+using TypeDCore.Code.Logic;
 using TypeDCore.Code.Scene;
 using TypeDCore.Components;
 using TypeDCore.View.Panels;
@@ -63,6 +64,106 @@ public class EventGraphTests
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AuthoredEventPortsGenerateReusableDefinitionsAndUserHandlerBodies(bool logic)
+    {
+        var component = logic
+            ? new Component
+            {
+                ClassName = "AuthoredLogic", Namespace = "GraphGame",
+                BaseInheritedComponent = CoreComponent.LogicComponent(), Template = new LogicComponentTemplate()
+            }
+            : Definition("AuthoredEntity");
+        typeof(TypeD.Components.ComponentTemplate).GetProperty("Component").SetValue(component.Template, component);
+        component.Template.Init();
+        WithID(component, "authored");
+        var ping = typeof(EventSystemTests.Ping).FullName;
+        component.EventGraph.Inputs.Add(new EventGraphPort { Name = "AcceptPing", EventType = ping });
+        component.EventGraph.Emitters.Add(new EventGraphPort { Name = "SendPing", EventType = ping });
+        var owner = Definition("AuthoredOwner");
+        owner.Children.Add(component);
+        owner.EventGraph.Connections.Add(new EventConnection
+        {
+            Source = "authored", Signal = "SendPing", EventType = ping, Target = "authored", Input = "AcceptPing"
+        });
+        var directory = Path.Combine(Path.GetTempPath(), "TypeOAuthoredEvents-" + Guid.NewGuid().ToString("N"));
+        var project = ComponentCreationTests.MakeProject();
+        typeof(Project).GetProperty(nameof(Project.Location)).SetValue(project, directory);
+        var code = component.Template.Code;
+        typeof(TypeD.Code.Codalyzer).GetProperty("Project").SetValue(code, project);
+        try
+        {
+            code.Init();
+            code.Generate();
+            code.Save();
+            var source = File.ReadAllText(code.FilePath());
+            var generated = File.ReadAllText(code.FilePathTypeD());
+            Assert.Contains("public void AcceptPing(", generated);
+            Assert.Contains("TypeOEventHandler", generated);
+            Assert.Contains("SendPing", generated);
+            Assert.Contains("TypeOEvent]", generated);
+            var stub = $"partial void Handle_AcceptPing(global::TypeOCoreTest.EventSystemTests.Ping e){Environment.NewLine}        {{{Environment.NewLine}        }}";
+            Assert.Contains(stub, source);
+            source = source.Replace(stub,
+                $"public int Calls;{Environment.NewLine}        partial void Handle_AcceptPing(global::TypeOCoreTest.EventSystemTests.Ping e){Environment.NewLine}        {{{Environment.NewLine}            Calls++;{Environment.NewLine}        }}");
+            File.WriteAllText(code.FilePath(), source);
+            code.Save();
+            Assert.Equal(source, File.ReadAllText(code.FilePath()));
+            var ownerCode = new TestCode(owner).Output();
+            var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+                .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path))
+                .Append(MetadataReference.CreateFromFile(typeof(Entity).Assembly.Location))
+                .Append(MetadataReference.CreateFromFile(typeof(EventSystemTests).Assembly.Location));
+            var compilation = CSharpCompilation.Create("AuthoredEvents" + Guid.NewGuid().ToString("N"),
+                new[] { source, generated, ownerCode.User, ownerCode.Generated }.Select(text => CSharpSyntaxTree.ParseText(text)),
+                references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            using var output = new MemoryStream();
+            var result = compilation.Emit(output);
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+            var assembly = Assembly.Load(output.ToArray());
+            var type = assembly.GetType(component.FullName, true);
+            Assert.Contains(EventInput.GetDefinitions(type), input => input.Name == "AcceptPing");
+            Assert.Contains(EventSignal.GetDefinitions(type), signal => signal.Name == "SendPing");
+            var engine = (TypeO)TypeO.Create<EventSystemTests.EventGame>("Authored graph events");
+            engine.Start();
+            try
+            {
+                var scene = ((EventSystemTests.EventGame)engine.Context.Game).Scene;
+                var parent = scene.Entities.Create<EventSystemTests.Node>("parent");
+                var ownerType = assembly.GetType(owner.FullName, true);
+                TypeOObject Child(Entity entity)
+                {
+                    var path = ((TypeOEngine.Typedeaf.Core.Engine.Interfaces.IHasParent)entity).FullParentPath + entity.ID + "/authored";
+                    return logic ? entity.Logics.GetLogicByID<TypeOEngine.Typedeaf.Core.Logic>(path)
+                        : entity.Entities.GetEntityByID<Entity>(path);
+                }
+                var first = Child((Entity)parent.Entities.Create(ownerType, "first"));
+                var second = Child((Entity)parent.Entities.Create(ownerType, "second"));
+                first.Events.GetSignal<EventSystemTests.Ping>("SendPing").Emit(new EventSystemTests.Ping());
+                Assert.Equal(1, type.GetField("Calls").GetValue(first));
+                Assert.Equal(0, type.GetField("Calls").GetValue(second));
+                second.Events.GetSignal<EventSystemTests.Ping>("SendPing").Emit(new EventSystemTests.Ping());
+                Assert.Equal(1, type.GetField("Calls").GetValue(second));
+            }
+            finally { engine.Context.Exit(); }
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("bad name", null)]
+    [InlineData("Pause", null)]
+    [InlineData("Initialize", null)]
+    [InlineData("Receive", "Not.An.Event")]
+    public void AuthoredEventPortsRejectInvalidDefinitionsWithoutConnections(string name, string payload)
+    {
+        var component = Definition("InvalidPorts", runtimeBase: typeof(SignalGraphEntity));
+        component.EventGraph.Inputs.Add(new EventGraphPort { Name = name, EventType = payload ?? typeof(TypeOEvent).FullName });
+        Assert.Throws<InvalidOperationException>(() => new TestCode(component).Output());
     }
 
     [Theory]
@@ -200,6 +301,648 @@ public class EventGraphTests
             Assert.Equal(1, logicInstance.ReceiveCalls);
         }
         finally { engine.Context.Exit(); }
+    }
+
+    [Fact]
+    public void LogicStatesGenerateLifecycleMethodsAndGraphInputs()
+    {
+            var logic = new Component
+            {
+                ClassName = "StatefulLogic", Namespace = "GraphGame",
+                BaseInheritedComponent = CoreComponent.LogicComponent(),
+                Template = new LogicComponentTemplate()
+            };
+            WithID(logic, "logic");
+            typeof(TypeD.Components.ComponentTemplate).GetProperty("Component").SetValue(logic.Template, logic);
+            logic.Template.Init();
+            Component State(string id, bool initiallyActive)
+            {
+                var state = CoreComponent.LogicStateComponent();
+                WithID(state, id);
+                state.Properties.Add(new Property { Name = "Name", Type = typeof(string), Value = id });
+                state.Properties.Add(new Property { Name = "InitiallyActive", Type = typeof(bool), Value = initiallyActive });
+                state.Public = true;
+                typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(state, logic);
+                logic.Children.Add(state);
+                return state;
+            }
+            var walk = State("walk", true);
+            State("jump", false);
+            logic.EventGraph.Connections.Add(new EventConnection
+            {
+                Source = "", Signal = "OnActivated", EventType = typeof(TypeOEvent).FullName,
+                Target = "jump", Input = "$state:Toggle:jump"
+            });
+            var owner = Definition("StateOwner", runtimeBase: typeof(SignalGraphEntity));
+            owner.Children.Add(logic);
+            typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(logic, owner);
+            owner.EventGraph.Connections.AddRange(new[]
+            {
+                new EventConnection { Source = "", Signal = "Pulse", EventType = typeof(EventSystemTests.Ping).FullName,
+                    Target = "logic", Input = "$state:Activate:walk" },
+                new EventConnection { Source = "", Signal = "OtherPulse", EventType = typeof(EventSystemTests.Ping).FullName,
+                    Target = "logic", Input = "$state:Deactivate:walk" }
+            });
+            var directory = Path.Combine(Path.GetTempPath(), "TypeOLogicStates-" + Guid.NewGuid().ToString("N"));
+            var project = ComponentCreationTests.MakeProject();
+            typeof(Project).GetProperty(nameof(Project.Location)).SetValue(project, directory);
+            var code = new LogicCode(logic);
+            typeof(TypeD.Code.Codalyzer).GetProperty("Project").SetValue(code, project);
+            try
+            {
+                code.Init();
+                code.Generate();
+                code.Save();
+                var userCode = File.ReadAllText(code.FilePath());
+                Assert.Contains("State_walk_Enter", userCode);
+                code.Save();
+                Assert.Equal(userCode, File.ReadAllText(code.FilePath()));
+                string Instrument(string source, string method, string arguments, string counter)
+                {
+                    var stub = $"private void {method}({arguments}){Environment.NewLine}        {{{Environment.NewLine}        }}";
+                    Assert.Contains(stub, source);
+                    return source.Replace(stub, $"private void {method}({arguments}){Environment.NewLine}        {{{Environment.NewLine}            {counter}++;{Environment.NewLine}        }}");
+                }
+                userCode = Instrument(userCode, "State_walk_Enter", "", "WalkEnter");
+                userCode = Instrument(userCode, "State_walk_Update", "double dt", "WalkUpdate");
+                userCode = Instrument(userCode, "State_walk_Exit", "", "WalkExit");
+                walk.Public = false;
+                Assert.Throws<InvalidOperationException>(() => new TestCode(owner).Output());
+                walk.Public = true;
+                var ownerCode = new TestCode(owner).Output();
+                var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+                    .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path))
+                    .Append(MetadataReference.CreateFromFile(typeof(Entity).Assembly.Location))
+                    .Append(MetadataReference.CreateFromFile(typeof(SignalGraphEntity).Assembly.Location));
+                var compilation = CSharpCompilation.Create("LogicStates" + Guid.NewGuid().ToString("N"),
+                    new[] { userCode, File.ReadAllText(code.FilePathTypeD()), ownerCode.User, ownerCode.Generated,
+                        "namespace GraphGame { partial class StatefulLogic { public int WalkEnter, WalkUpdate, WalkExit; } }" }
+                        .Select(source => CSharpSyntaxTree.ParseText(source)), references,
+                    new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+                using var output = new MemoryStream();
+                var result = compilation.Emit(output);
+                Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+                var ownerType = Assembly.Load(output.ToArray()).GetType("GraphGame.StateOwner", true);
+                var engine = (TypeO)TypeO.Create<EventSystemTests.EventGame>("Logic states");
+                engine.Start();
+                try
+                {
+                    var scene = ((EventSystemTests.EventGame)engine.Context.Game).Scene;
+                    var parent = scene.Entities.Create<EventSystemTests.Node>("parent");
+                    var instance = (SignalGraphEntity)parent.Entities.Create(ownerType, "owner");
+                    var runtime = instance.Logics.Get<TypeOEngine.Typedeaf.Core.Logic>().Single();
+                    int Count(string name) => (int)runtime.GetType().GetField(name).GetValue(runtime);
+                    Assert.True(runtime.IsStateActive("walk"));
+                    Assert.Equal(1, Count("WalkEnter"));
+                    Assert.Throws<InvalidOperationException>(() => runtime.ActivateState("missing"));
+                    Assert.False(runtime.IsStateActive("jump"));
+                    scene.UpdateLoop.Update(0.1);
+                    scene.UpdateLoop.Update(0.1);
+                    Assert.True(Count("WalkUpdate") > 0);
+                    runtime.Pause = true;
+                    var updates = Count("WalkUpdate");
+                    scene.UpdateLoop.Update(0.1);
+                    Assert.Equal(updates, Count("WalkUpdate"));
+                    runtime.SetActive();
+                    Assert.True(runtime.IsStateActive("jump"));
+                    Assert.True(runtime.IsStateActive("walk"));
+                    instance.OtherPulse.Emit(new EventSystemTests.Ping());
+                    Assert.False(runtime.IsStateActive("walk"));
+                    Assert.Equal(1, Count("WalkExit"));
+                    instance.Pulse.Emit(new EventSystemTests.Ping());
+                    Assert.True(runtime.IsStateActive("walk"));
+                    Assert.Equal(2, Count("WalkEnter"));
+                    runtime.ToggleState("walk");
+                    Assert.False(runtime.IsStateActive("walk"));
+                    Assert.Equal(2, Count("WalkExit"));
+                    runtime.ActivateState("walk");
+                    instance.Logics.Destroy(runtime);
+                    Assert.Equal(3, Count("WalkExit"));
+                    Assert.Throws<InvalidOperationException>(() => runtime.ActivateState("walk"));
+                }
+                finally { engine.Context.Exit(); }
+                walk.Removed = true;
+                logic.EventGraph.Connections.Clear();
+                code.Generate();
+                code.Save();
+                Assert.Contains("State_walk_Enter", File.ReadAllText(code.FilePath()));
+            }
+            finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void ConditionRepeaterInLogicEvaluatesOnlyWhenTriggered()
+    {
+        var logic = new Component
+        {
+            ClassName = "ConditionalLogic", Namespace = "GraphGame",
+            BaseInheritedComponent = CoreComponent.LogicComponent(), Template = new LogicComponentTemplate()
+        };
+        typeof(TypeD.Components.ComponentTemplate).GetProperty("Component").SetValue(logic.Template, logic);
+        logic.Template.Init();
+        var state = CoreComponent.LogicStateComponent();
+        WithID(state, "walk");
+        logic.Children.Add(state);
+        typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(state, logic);
+        logic.EventGraph.Nodes.Add(new EventGraphNode { Key = "$condition-test", CustomConditionName = "Can walk" });
+        logic.EventGraph.Connections.Add(new EventConnection
+        {
+            Source = "$condition-test", Signal = "BecameTrue", EventType = typeof(TypeOEvent).FullName,
+            Target = "walk", Input = "$state:Activate:walk"
+        });
+        logic.EventGraph.Connections.Add(new EventConnection
+        {
+            Source = "", Signal = "OnActivated", EventType = typeof(TypeOEvent).FullName,
+            Target = "$condition-test", Input = "Trigger"
+        });
+        var copy = new EventGraph(logic.EventGraph);
+        Assert.Equal("Can walk", Assert.Single(copy.Nodes).CustomConditionName);
+        var json = System.Text.Json.JsonSerializer.Serialize(copy);
+        Assert.Equal("Can walk", Assert.Single(System.Text.Json.JsonSerializer.Deserialize<EventGraph>(json).Nodes).CustomConditionName);
+        var directory = Path.Combine(Path.GetTempPath(), "TypeOConditions-" + Guid.NewGuid().ToString("N"));
+        var project = ComponentCreationTests.MakeProject();
+        typeof(Project).GetProperty(nameof(Project.Location)).SetValue(project, directory);
+        var code = new LogicCode(logic);
+        typeof(TypeD.Code.Codalyzer).GetProperty("Project").SetValue(code, project);
+        try
+        {
+            code.Init();
+            code.Generate();
+            code.Save();
+            var userCode = File.ReadAllText(code.FilePath());
+            Assert.Contains("private bool Condition_Canwalk()", userCode);
+            code.Save();
+            Assert.Equal(userCode, File.ReadAllText(code.FilePath()));
+            var instrumented = userCode.Replace("return false;", "Evaluations++; return ConditionValue;");
+            var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+                .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path))
+                .Append(MetadataReference.CreateFromFile(typeof(Entity).Assembly.Location));
+            var compilation = CSharpCompilation.Create("ConditionGraph" + Guid.NewGuid().ToString("N"),
+                new[] { instrumented, File.ReadAllText(code.FilePathTypeD()),
+                    "namespace GraphGame { partial class ConditionalLogic { public bool ConditionValue; public int Evaluations; } }" }
+                    .Select(source => CSharpSyntaxTree.ParseText(source)), references,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            using var output = new MemoryStream();
+            var result = compilation.Emit(output);
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+            var type = Assembly.Load(output.ToArray()).GetType("GraphGame.ConditionalLogic", true);
+            var engine = (TypeO)TypeO.Create<EventSystemTests.EventGame>("Condition repeater");
+            engine.Start();
+            try
+            {
+                var scene = ((EventSystemTests.EventGame)engine.Context.Game).Scene;
+                var parent = scene.Entities.Create<EventSystemTests.Node>("parent");
+                var runtime = parent.Logics.Create(type, "logic");
+                var value = type.GetField("ConditionValue");
+                void Update() => scene.UpdateLoop.Update(0.1);
+                Update();
+                Update();
+                Assert.False(runtime.IsStateActive("walk"));
+                value.SetValue(runtime, true);
+                Update();
+                Assert.False(runtime.IsStateActive("walk"));
+                Assert.Equal(0, type.GetField("Evaluations").GetValue(runtime));
+                runtime.OnActivated.Emit(new TypeOEvent());
+                Assert.True(runtime.IsStateActive("walk"));
+                runtime.DeactivateState("walk");
+                Update();
+                Assert.False(runtime.IsStateActive("walk"));
+                value.SetValue(runtime, false);
+                Update();
+                value.SetValue(runtime, true);
+                runtime.Pause = true;
+                Update();
+                Assert.False(runtime.IsStateActive("walk"));
+                runtime.Pause = false;
+                Update();
+                Assert.False(runtime.IsStateActive("walk"));
+                var second = parent.Logics.Create(type, "second");
+                value.SetValue(second, true);
+                Update();
+                Update();
+                Assert.False(second.IsStateActive("walk"));
+                second.OnActivated.Emit(new TypeOEvent());
+                Assert.True(second.IsStateActive("walk"));
+
+                void Trigger() => runtime.OnActivated.Emit(new TypeOEvent());
+                runtime.DeactivateState("walk");
+                value.SetValue(runtime, false);
+                Trigger();
+                Assert.False(runtime.IsStateActive("walk"));
+                value.SetValue(runtime, true);
+                Trigger();
+                Assert.True(runtime.IsStateActive("walk"));
+                runtime.DeactivateState("walk");
+                Trigger();
+                Assert.True(runtime.IsStateActive("walk"));
+                runtime.DeactivateState("walk");
+                Update();
+                Assert.False(runtime.IsStateActive("walk"));
+                runtime.Pause = true;
+                value.SetValue(runtime, false);
+                Trigger();
+                Assert.False(runtime.IsStateActive("walk"));
+                value.SetValue(runtime, true);
+                Trigger();
+                Assert.True(runtime.IsStateActive("walk"));
+                runtime.DeactivateState("walk");
+                runtime.Pause = false;
+                Update();
+                Assert.False(runtime.IsStateActive("walk"));
+            }
+            finally { engine.Context.Exit(); }
+            copy.Nodes[0].CustomConditionName = "Renamed";
+            logic.EventGraph.Nodes[0].CustomConditionName = "Renamed";
+            code.Generate();
+            code.Save();
+            var renamedCode = File.ReadAllText(code.FilePath());
+            Assert.Contains("private bool Condition_Renamed()", renamedCode);
+            Assert.DoesNotContain("private bool Condition_Canwalk()", renamedCode);
+            logic.EventGraph.Nodes.Clear();
+            logic.EventGraph.Connections.Clear();
+            code.Generate();
+            code.Save();
+            Assert.Equal(renamedCode, File.ReadAllText(code.FilePath()));
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("Entity")]
+    [InlineData("Scene")]
+    [InlineData("Drawable")]
+    [InlineData("EntityData")]
+    [InlineData("Logic")]
+    public void ConditionRepeatersGeneratePreservedMethodsAndTriggerInEveryComponentGraph(string kind)
+    {
+        var inherited = kind switch
+        {
+            "Entity" => CoreComponent.EntityComponent(),
+            "Scene" => CoreComponent.SceneComponent(),
+            "Drawable" => CoreComponent.DrawableComponent(),
+            "EntityData" => CoreComponent.EntityDataComponent(),
+            "Logic" => CoreComponent.LogicComponent(),
+            _ => throw new InvalidOperationException(kind)
+        };
+        var component = new Component
+        {
+            ClassName = "ConditionOwner" + kind, Namespace = "GraphGame", BaseInheritedComponent = inherited,
+            Template = (TypeD.Components.ComponentTemplate)Activator.CreateInstance(inherited.Template.GetType())
+        };
+        typeof(TypeD.Components.ComponentTemplate).GetProperty("Component").SetValue(component.Template, component);
+        component.Template.Init();
+        var node = new EventGraphNode { Key = "$condition-check", CustomConditionName = "Ready" };
+        component.EventGraph.Nodes.Add(node);
+        var payload = typeof(TypeOEvent).FullName;
+        component.EventGraph.Emitters.Add(new EventGraphPort { Name = "Check", EventType = payload });
+        component.EventGraph.Inputs.Add(new EventGraphPort { Name = "Passed", EventType = payload });
+        component.EventGraph.Connections.AddRange(new[]
+        {
+            new EventConnection { Source = "", Signal = "Check", EventType = payload, Target = node.Key, Input = "Trigger" },
+            new EventConnection { Source = node.Key, Signal = "BecameTrue", EventType = payload, Target = "", Input = "Passed" }
+        });
+        var directory = Path.Combine(Path.GetTempPath(), "TypeOConditionRepeater-" + Guid.NewGuid().ToString("N"));
+        var project = ComponentCreationTests.MakeProject();
+        typeof(Project).GetProperty(nameof(Project.Location)).SetValue(project, directory);
+        var code = component.Template.Code;
+        typeof(TypeD.Code.Codalyzer).GetProperty("Project").SetValue(code, project);
+        try
+        {
+            code.Init();
+            code.Generate();
+            code.Save();
+            var source = File.ReadAllText(code.FilePath());
+            Assert.Contains("private bool Condition_Ready()", source);
+            source = source.Replace("return false;", "Evaluations++; return ConditionValue;");
+            var declaration = CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes()
+                .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax>().Single();
+            source = source.Insert(declaration.CloseBraceToken.SpanStart,
+                $"    public bool ConditionValue;{Environment.NewLine}        public int Evaluations, Outputs;{Environment.NewLine}        public string MethodName => nameof(Condition_Ready);{Environment.NewLine}    ");
+            var handler = $"partial void Handle_Passed(global::TypeOEngine.Typedeaf.Core.Engine.Events.TypeOEvent e){Environment.NewLine}        {{{Environment.NewLine}        }}";
+            Assert.Contains(handler, source);
+            source = source.Replace(handler,
+                $"partial void Handle_Passed(global::TypeOEngine.Typedeaf.Core.Engine.Events.TypeOEvent e){Environment.NewLine}        {{{Environment.NewLine}            if (!object.ReferenceEquals(e.Sender, this)) throw new System.Exception(\"Wrong sender\");{Environment.NewLine}            Outputs++;{Environment.NewLine}        }}");
+            File.WriteAllText(code.FilePath(), source);
+            node.CustomConditionName = "Renamed";
+            code.Generate();
+            code.Save();
+            source = File.ReadAllText(code.FilePath());
+            Assert.Contains("private bool Condition_Renamed()", source);
+            Assert.DoesNotContain("private bool Condition_Ready()", source);
+            Assert.True(source.Contains("nameof(Condition_Renamed)", StringComparison.Ordinal), source);
+            Assert.Contains("Evaluations++; return ConditionValue;", source);
+            code.Save();
+            Assert.Equal(source, File.ReadAllText(code.FilePath()));
+            var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+                .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path))
+                .Append(MetadataReference.CreateFromFile(typeof(Entity).Assembly.Location));
+            var compilation = CSharpCompilation.Create("ConditionRepeaters" + Guid.NewGuid().ToString("N"),
+                new[] { source, File.ReadAllText(code.FilePathTypeD()) }.Select(text => CSharpSyntaxTree.ParseText(text)),
+                references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            using var output = new MemoryStream();
+            var result = compilation.Emit(output);
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+            var type = Assembly.Load(output.ToArray()).GetType(component.FullName, true);
+            var engine = (TypeO)TypeO.Create<EventSystemTests.EventGame>("Condition repeater " + kind);
+            engine.Start();
+            try
+            {
+                var scene = ((EventSystemTests.EventGame)engine.Context.Game).Scene;
+                var parent = scene.Entities.Create<EventSystemTests.Node>("parent");
+                var runtime = (TypeOObject)Activator.CreateInstance(type);
+                engine.Context.InitializeObject(runtime, parent);
+                void Trigger() => runtime.Events.GetSignal<TypeOEvent>("Check").Emit(new TypeOEvent());
+                Trigger();
+                Assert.Equal(1, type.GetField("Evaluations").GetValue(runtime));
+                Assert.Equal(0, type.GetField("Outputs").GetValue(runtime));
+                type.GetField("ConditionValue").SetValue(runtime, true);
+                if (runtime is IUpdatable updatable) scene.UpdateLoop.Push(updatable);
+                scene.UpdateLoop.Update(0.1);
+                scene.UpdateLoop.Update(0.1);
+                Assert.Equal(1, type.GetField("Evaluations").GetValue(runtime));
+                Assert.Equal(0, type.GetField("Outputs").GetValue(runtime));
+                Trigger();
+                Trigger();
+                if (runtime is IUpdatable paused) paused.Pause = true;
+                Trigger();
+                Assert.Equal(4, type.GetField("Evaluations").GetValue(runtime));
+                Assert.Equal(3, type.GetField("Outputs").GetValue(runtime));
+                engine.Context.DestroyObject(runtime);
+                Assert.Throws<InvalidOperationException>(Trigger);
+            }
+            finally { engine.Context.Exit(); }
+            component.EventGraph.Nodes.Clear();
+            component.EventGraph.Connections.Clear();
+            code.Generate();
+            code.Save();
+            Assert.Equal(source, File.ReadAllText(code.FilePath()));
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void LogicMethodNamesHandleDuplicatesMigrateLegacyCodeAndPreserveReferencesOnRename()
+    {
+        var logic = new Component
+        {
+            ClassName = "NamedLogic", Namespace = "GraphGame",
+            BaseInheritedComponent = CoreComponent.LogicComponent(), Template = new LogicComponentTemplate()
+        };
+        typeof(TypeD.Components.ComponentTemplate).GetProperty("Component").SetValue(logic.Template, logic);
+        logic.Template.Init();
+        Component State(string id, string name)
+        {
+            var state = CoreComponent.LogicStateComponent();
+            WithID(state, id);
+            state.Properties.Add(new Property { Name = "Name", Type = typeof(string), Value = name });
+            logic.Children.Add(state);
+            return state;
+        }
+        var first = State("first-id", "Idle");
+        State("second-id", "Idle!");
+        var condition = new EventGraphNode { Key = "$condition-first", CustomConditionName = "Ready" };
+        logic.EventGraph.Nodes.Add(condition);
+        logic.EventGraph.Nodes.Add(new EventGraphNode { Key = "$condition-second", CustomConditionName = "Ready!" });
+        var directory = Path.Combine(Path.GetTempPath(), "TypeONamedMethods-" + Guid.NewGuid().ToString("N"));
+        var project = ComponentCreationTests.MakeProject();
+        typeof(Project).GetProperty(nameof(Project.Location)).SetValue(project, directory);
+        var code = new LogicCode(logic);
+        typeof(TypeD.Components.ComponentTemplate).GetProperty("Code").SetValue(logic.Template, code);
+        typeof(TypeD.Code.Codalyzer).GetProperty("Project").SetValue(code, project);
+        try
+        {
+            code.Init();
+            code.Generate();
+            code.Save();
+            var source = File.ReadAllText(code.FilePath());
+            Assert.Contains("private void State_Idle_Enter()", source);
+            Assert.Contains("private void State_Idle2_Enter()", source);
+            Assert.Contains("private bool Condition_Ready()", source);
+            Assert.Contains("private bool Condition_Ready2()", source);
+            source = source.Replace($"private void State_Idle_Enter(){Environment.NewLine}        {{{Environment.NewLine}        }}",
+                $"private void State_Idle_Enter(){Environment.NewLine}        {{{Environment.NewLine}            State_Idle2_Enter();{Environment.NewLine}        }}")
+                .Replace($"private bool Condition_Ready(){Environment.NewLine}        {{{Environment.NewLine}            return false;",
+                    $"private bool Condition_Ready(){Environment.NewLine}        {{{Environment.NewLine}            return Condition_Ready2();");
+            source = string.Join(Environment.NewLine, source.Split(Environment.NewLine)
+                .Where(line => !line.Contains("// TypeD method:", StringComparison.Ordinal)))
+                .Replace("State_Idle2", "State_secondid").Replace("State_Idle", "State_firstid")
+                .Replace("Condition_Ready2", "Condition_conditionsecond").Replace("Condition_Ready", "Condition_conditionfirst");
+            File.WriteAllText(code.FilePath(), source);
+            code.Save();
+            source = File.ReadAllText(code.FilePath());
+            Assert.Contains("State_Idle2_Enter();", source);
+            Assert.Contains("return Condition_Ready2();", source);
+            Assert.DoesNotContain("State_firstid", source);
+            Assert.DoesNotContain("Condition_conditionfirst", source);
+            first.Name = "Walk";
+            condition.CustomConditionName = "Can Run";
+            code.Generate();
+            code.Save();
+            source = File.ReadAllText(code.FilePath());
+            Assert.Contains("private void State_Walk_Enter()", source);
+            Assert.Contains("State_Idle_Enter();", source);
+            Assert.Contains("private bool Condition_CanRun()", source);
+            Assert.Contains("return Condition_Ready();", source);
+            Assert.DoesNotContain("State_Idle2", source);
+            Assert.DoesNotContain("Condition_Ready2", source);
+            code.Save();
+            Assert.Equal(source, File.ReadAllText(code.FilePath()));
+            var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+                .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path))
+                .Append(MetadataReference.CreateFromFile(typeof(Entity).Assembly.Location));
+            var compilation = CSharpCompilation.Create("NamedLogic",
+                new[] { source, File.ReadAllText(code.FilePathTypeD()) }.Select(text => CSharpSyntaxTree.ParseText(text)),
+                references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            using var output = new MemoryStream();
+            var result = compilation.Emit(output);
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+            first.Name = "Idle";
+            condition.CustomConditionName = "Ready";
+            code.Generate();
+            code.Save();
+            first.Removed = true;
+            logic.EventGraph.Nodes.Remove(condition);
+            code.Generate();
+            code.Save();
+            Assert.Contains("() => State_Idle2_Enter()", File.ReadAllText(code.FilePathTypeD()));
+            Assert.Contains("ConditionRepeater(Events, Condition_Ready2)", File.ReadAllText(code.FilePathTypeD()));
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void LogicMethodsSaveAndRenameWhenModuleAssembliesAreLoadedFromMemory()
+    {
+        var context = new System.Runtime.Loader.AssemblyLoadContext("LogicSave-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        context.Resolving += (_, name) => Assembly.Load(name);
+        var directory = Path.Combine(Path.GetTempPath(), "TypeOMemoryLogic-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var runtimeStream = File.OpenRead(typeof(TypeOEngine.Typedeaf.Core.Logic).Assembly.Location);
+            var runtime = context.LoadFromStream(runtimeStream);
+            using var editorStream = File.OpenRead(typeof(LogicCode).Assembly.Location);
+            var editor = context.LoadFromStream(editorStream);
+            Assert.Empty(runtime.Location);
+            Assert.Empty(editor.Location);
+            Component Core(string method) => (Component)editor.GetType(typeof(CoreComponent).FullName, true)
+                .GetMethod(method).Invoke(null, null);
+            var logic = new Component
+            {
+                ClassName = "MemoryLogic", Namespace = "GraphGame",
+                BaseInheritedComponent = Core(nameof(CoreComponent.LogicComponent)),
+                Template = (TypeD.Components.ComponentTemplate)Activator.CreateInstance(
+                    editor.GetType(typeof(LogicComponentTemplate).FullName, true))
+            };
+            typeof(TypeD.Components.ComponentTemplate).GetProperty("Component").SetValue(logic.Template, logic);
+            logic.Template.Init();
+            var state = Core(nameof(CoreComponent.LogicStateComponent));
+            WithID(state, "idle");
+            state.Properties.Add(new Property { Name = "Name", Type = typeof(string), Value = "Idle" });
+            logic.Children.Add(state);
+            var condition = new EventGraphNode { Key = "$condition-ready", CustomConditionName = "Ready" };
+            logic.EventGraph.Nodes.Add(condition);
+            var project = ComponentCreationTests.MakeProject();
+            typeof(Project).GetProperty(nameof(Project.Location)).SetValue(project, directory);
+            var code = (TypeD.Code.Codalyzer)Activator.CreateInstance(editor.GetType(typeof(LogicCode).FullName, true), logic);
+            typeof(TypeD.Components.ComponentTemplate).GetProperty("Code").SetValue(logic.Template, code);
+            typeof(TypeD.Code.Codalyzer).GetProperty("Project").SetValue(code, project);
+            code.Init();
+            code.Generate();
+            code.Save();
+            var source = File.ReadAllText(code.FilePath())
+                .Replace("return false;", "return Condition_Ready();")
+                .Replace($"private void State_Idle_Enter(){Environment.NewLine}        {{{Environment.NewLine}        }}",
+                    $"private void State_Idle_Enter(){Environment.NewLine}        {{{Environment.NewLine}            State_Idle_Exit();{Environment.NewLine}        }}");
+            File.WriteAllText(code.FilePath(), source);
+            state.Name = "Walk";
+            condition.CustomConditionName = "Can Walk";
+            code.Generate();
+            code.Save();
+            source = File.ReadAllText(code.FilePath());
+            Assert.Contains("private void State_Walk_Enter()", source);
+            Assert.Contains("State_Walk_Exit();", source);
+            Assert.Contains("private bool Condition_CanWalk()", source);
+            Assert.Contains("return Condition_CanWalk();", source);
+            Assert.DoesNotContain("State_Idle", source);
+            Assert.DoesNotContain("Condition_Ready", source);
+        }
+        finally
+        {
+            context.Unload();
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LogicUpdateSignalTriggersConditionOncePerUnpausedUpdate()
+    {
+        var logic = new Component
+        {
+            ClassName = "UpdateConditionLogic", Namespace = "GraphGame",
+            BaseInheritedComponent = CoreComponent.LogicComponent(), Template = new LogicComponentTemplate()
+        };
+        typeof(TypeD.Components.ComponentTemplate).GetProperty("Component").SetValue(logic.Template, logic);
+        logic.Template.Init();
+        var state = CoreComponent.LogicStateComponent();
+        WithID(state, "walk");
+        logic.Children.Add(state);
+        typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(state, logic);
+        logic.EventGraph.Nodes.Add(new EventGraphNode { Key = "$condition-tick", CustomConditionName = "Can walk" });
+        logic.EventGraph.Connections.AddRange(new[]
+        {
+            new EventConnection { Source = "", Signal = "OnUpdated", EventType = typeof(TypeOEvent).FullName,
+                Target = "$condition-tick", Input = "Trigger" },
+            new EventConnection { Source = "$condition-tick", Signal = "BecameTrue", EventType = typeof(TypeOEvent).FullName,
+                Target = "walk", Input = "$state:Toggle:walk" }
+        });
+        var directory = Path.Combine(Path.GetTempPath(), "TypeOUpdateCondition-" + Guid.NewGuid().ToString("N"));
+        var project = ComponentCreationTests.MakeProject();
+        typeof(Project).GetProperty(nameof(Project.Location)).SetValue(project, directory);
+        var code = new LogicCode(logic);
+        typeof(TypeD.Code.Codalyzer).GetProperty("Project").SetValue(code, project);
+        try
+        {
+            code.Init();
+            code.Generate();
+            code.Save();
+            var userCode = File.ReadAllText(code.FilePath()).Replace("return false;", "return ConditionValue;");
+            var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+                .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path))
+                .Append(MetadataReference.CreateFromFile(typeof(Entity).Assembly.Location));
+            var compilation = CSharpCompilation.Create("UpdateCondition" + Guid.NewGuid().ToString("N"),
+                new[] { userCode, File.ReadAllText(code.FilePathTypeD()),
+                    "namespace GraphGame { partial class UpdateConditionLogic { public bool ConditionValue; } }" }
+                    .Select(source => CSharpSyntaxTree.ParseText(source)), references,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            using var output = new MemoryStream();
+            var result = compilation.Emit(output);
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+            var type = Assembly.Load(output.ToArray()).GetType("GraphGame.UpdateConditionLogic", true);
+            var engine = (TypeO)TypeO.Create<EventSystemTests.EventGame>("Logic update event");
+            engine.Start();
+            try
+            {
+                var scene = ((EventSystemTests.EventGame)engine.Context.Game).Scene;
+                var parent = scene.Entities.Create<EventSystemTests.Node>("parent");
+                var runtime = parent.Logics.Create(type, "logic");
+                var updates = 0;
+                runtime.OnUpdated.Subscribe(e => { Assert.Same(runtime, e.Sender); updates++; });
+                void Update() => scene.UpdateLoop.Update(0.1);
+                Update();
+                Update();
+                Assert.Equal(1, updates);
+                Assert.False(runtime.IsStateActive("walk"));
+                type.GetField("ConditionValue").SetValue(runtime, true);
+                Update();
+                Assert.Equal(2, updates);
+                Assert.True(runtime.IsStateActive("walk"));
+                Update();
+                Assert.Equal(3, updates);
+                Assert.False(runtime.IsStateActive("walk"));
+                runtime.Pause = true;
+                Update();
+                Assert.Equal(3, updates);
+                Assert.False(runtime.IsStateActive("walk"));
+                runtime.Pause = false;
+                Update();
+                Assert.Equal(4, updates);
+                Assert.True(runtime.IsStateActive("walk"));
+            }
+            finally { engine.Context.Exit(); }
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void PausingDuringStateUpdateStopsLaterStatesInTheSameFrame()
+    {
+        var engine = (TypeO)TypeO.Create<EventSystemTests.EventGame>("State pause");
+        engine.Start();
+        try
+        {
+            var scene = ((EventSystemTests.EventGame)engine.Context.Game).Scene;
+            var parent = scene.Entities.Create<EventSystemTests.Node>("parent");
+            var logic = parent.Logics.Create<PauseDuringStateUpdateLogic>();
+            scene.UpdateLoop.Update(0.1);
+            scene.UpdateLoop.Update(0.1);
+            Assert.True(logic.Pause);
+            Assert.Equal(0, logic.SecondUpdates);
+        }
+        finally { engine.Context.Exit(); }
+    }
+
+    public sealed class PauseDuringStateUpdateLogic : TypeOEngine.Typedeaf.Core.Logic
+    {
+        public int SecondUpdates { get; private set; }
+
+        protected override void Initialize()
+        {
+            DefineState("first", true, () => { }, _ => Pause = true, () => { });
+            DefineState("second", true, () => { }, _ => SecondUpdates++, () => { });
+        }
+
+        protected override void Cleanup() { }
+        public override void Update(double dt) { }
     }
 
     [Fact]
@@ -480,24 +1223,79 @@ public class EventGraphTests
     public Task ServiceSignalAliasesPersistAndSupportUndoRedo()
         => RunCanvasConnections(false, false, aliasOnly: true);
 
+    [Fact]
+    public Task LogicNodesDoNotAutomaticallyExposeStateInputs()
+        => RunCanvasConnections(false, false, stateOnly: true);
+
+    [Fact]
+    public Task ConditionRepeaterCanBeAddedNamedConnectedAndUndone()
+        => RunCanvasConnections(false, false, conditionOnly: true);
+
+    [Fact]
+    public Task NodeContextMenuAuthorsReusableHandlersAndEmittersWithUndo()
+        => RunCanvasConnections(false, false, eventAuthoringOnly: true);
+
     private async Task RunCanvasConnections(bool navigateCamera, bool handlerRowsOnly, bool groupsOnly = false,
         bool collapseOnly = false, bool nestedGroupsOnly = false, bool lockOnly = false, bool nestedResizeOnly = false,
-        bool groupResizeOnly = false, bool aliasOnly = false)
+        bool groupResizeOnly = false, bool aliasOnly = false, bool stateOnly = false, bool conditionOnly = false,
+        bool eventAuthoringOnly = false)
     {
         await AvaloniaTestSession.Run(() =>
         {
             var project = ComponentCreationTests.MakeProject();
             var root = Definition("Root", scene: true, runtimeBase: typeof(SignalGraphScene));
+            if (conditionOnly)
+            {
+                root = new Component
+                {
+                    ClassName = "ConditionLogic", Namespace = "GraphGame",
+                    BaseInheritedComponent = CoreComponent.LogicComponent(), Template = new LogicComponentTemplate()
+                };
+                typeof(TypeD.Components.ComponentTemplate).GetProperty("Component").SetValue(root.Template, root);
+                root.Template.Init();
+                var state = CoreComponent.LogicStateComponent();
+                WithID(state, "walk");
+                root.Children.Add(state);
+                typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(state, root);
+                root.EventGraph.Nodes.Add(new EventGraphNode { Key = "walk", X = 600, Y = 280 });
+            }
             var child = Definition("Child", runtimeBase: typeof(SignalGraphEntity));
+            var eventDefinition = eventAuthoringOnly ? Definition("Child", runtimeBase: typeof(SignalGraphEntity)) : null;
             WithID(child, "child");
             child.Properties.Add(new Property { Name = "Name", Type = typeof(string), Value = "Player" });
             root.Children.Add(child);
             typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(child, root);
+            Component secondEventInstance = null;
+            if (eventAuthoringOnly)
+            {
+                secondEventInstance = Definition("Child", runtimeBase: typeof(SignalGraphEntity));
+                WithID(secondEventInstance, "secondChild");
+                root.Children.Add(secondEventInstance);
+                typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(secondEventInstance, root);
+            }
             var nested = Definition("Nested");
             WithID(nested, "nested");
             child.Children.Add(nested);
             typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(nested, child);
             Component aliasGame = null;
+            if (stateOnly)
+            {
+                var logic = new Component
+                {
+                    ClassName = nameof(SignalGraphLogic), Namespace = typeof(SignalGraphLogic).Namespace,
+                    BaseInheritedComponent = CoreComponent.LogicComponent(), Template = new LogicComponentTemplate()
+                };
+                WithID(logic, "stateLogic");
+                var state = CoreComponent.LogicStateComponent();
+                WithID(state, "walk");
+                state.Properties.Add(new Property { Name = "Name", Type = typeof(string), Value = "Walk" });
+                state.Public = true;
+                logic.Children.Add(state);
+                root.Children.Add(logic);
+                typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(logic, root);
+                typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(state, logic);
+                root.EventGraph.Nodes.Add(new EventGraphNode { Key = "stateLogic", X = 600, Y = 280 });
+            }
             if (aliasOnly)
             {
                 var service = Definition("AliasNode", runtimeBase: typeof(SignalGraphEntity));
@@ -525,6 +1323,7 @@ public class EventGraphTests
             var provider = Proxy<IComponentProvider>((method, args) =>
             {
                 if (method.Name == "Save") saves++;
+                if (method.Name == "Load" && eventAuthoringOnly && Equals(args[1], child.FullName)) return eventDefinition;
                 if (method.Name == "GetBaseTypeComponents") return new List<Component>();
                 if (method.Name == "ListAll") return aliasGame == null ? new List<Component>() : new List<Component> { aliasGame };
                 if (method.Name == "CreateInstance")
@@ -620,6 +1419,163 @@ public class EventGraphTests
             {
                 var canvas = panel.FindControl<Canvas>("GraphCanvas");
                 var viewport = panel.FindControl<Border>("GraphViewport");
+                if (eventAuthoringOnly)
+                {
+                    Border EventBox(string key) => canvas.Children.OfType<Border>().Single(box => Equals(box.Tag, key));
+                    Window OpenDialog(bool emitter)
+                    {
+                        expectedMenuComponent = child;
+                        var header = EventBox("child").GetVisualDescendants().OfType<Border>()
+                            .Single(border => border.ContextMenu != null);
+                        var menu = header.ContextMenu;
+                        window.UpdateLayout();
+                        Control source = emitter ? EventBox("child").GetVisualDescendants().OfType<TextBlock>()
+                            .Single(block => block.Text == "> New Handle") : header;
+                        var point = source.TranslatePoint(new Point(10, 10), window).Value;
+                        window.MouseMove(point, RawInputModifiers.None);
+                        window.MouseDown(point, MouseButton.Right, RawInputModifiers.None);
+                        window.MouseUp(point, MouseButton.Right, RawInputModifiers.None);
+                        Assert.True(menu.IsOpen);
+                        var item = Assert.Single(menu.Items.OfType<MenuItem>(), item =>
+                            Equals(item.Header, emitter ? "Add event emitter..." : "Add event handler..."));
+                        Assert.True(item.IsEnabled);
+                        item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+                        menu.Close();
+                        var opened = Assert.Single(window.OwnedWindows);
+                        opened.UpdateLayout();
+                        return opened;
+                    }
+                    T EventControl<T>(Window dialog, string controlName) where T : Control =>
+                        dialog.GetVisualDescendants().OfType<T>().Single(control => control.Name == controlName);
+                    var dialog = OpenDialog(false);
+                    var types = EventControl<ListBox>(dialog, "EventPayloadTypes");
+                    var name = EventControl<TextBox>(dialog, "EventMemberName");
+                    var add = EventControl<Button>(dialog, "AddEventMember");
+                    var ping = typeof(EventSystemTests.Ping).FullName;
+                    Assert.Contains(typeof(TypeOEvent).FullName, types.Items.Cast<string>());
+                    types.SelectedItem = ping;
+                    name.Text = "bad name";
+                    add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    Assert.True(dialog.IsVisible);
+                    Assert.Empty(eventDefinition.EventGraph.Inputs);
+                    name.Text = "AcceptPing";
+                    add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    Assert.False(dialog.IsVisible);
+                    Assert.Equal("AcceptPing", Assert.Single(eventDefinition.EventGraph.Inputs).Name);
+                    Assert.Equal("AcceptPing", Assert.Single(child.EventGraph.Inputs).Name);
+                    Assert.Equal("AcceptPing", Assert.Single(secondEventInstance.EventGraph.Inputs).Name);
+                    window.UpdateLayout();
+                    Assert.Contains(EventBox("child").GetVisualDescendants().OfType<TextBlock>(),
+                        block => block.Text == "> AcceptPing : Ping");
+                    dialog = OpenDialog(true);
+                    EventControl<TextBox>(dialog, "EventTypeSearch").Text = "EventSystemTests";
+                    Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                    types = EventControl<ListBox>(dialog, "EventPayloadTypes");
+                    Assert.All(types.Items.Cast<string>(), type => Assert.Contains("EventSystemTests", type));
+                    types.SelectedItem = ping;
+                    EventControl<TextBox>(dialog, "EventMemberName").Text = "SendPing";
+                    EventControl<Button>(dialog, "AddEventMember")
+                        .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    Assert.False(dialog.IsVisible);
+                    Assert.Equal("SendPing", Assert.Single(eventDefinition.EventGraph.Emitters).Name);
+                    Assert.Equal("SendPing", Assert.Single(secondEventInstance.EventGraph.Emitters).Name);
+                    Assert.True(history.Undo());
+                    Assert.Empty(eventDefinition.EventGraph.Emitters);
+                    Assert.Empty(child.EventGraph.Emitters);
+                    Assert.True(history.Redo());
+                    Assert.Single(child.EventGraph.Emitters);
+                    window.UpdateLayout();
+                    var authoredOutput = EventBox("child").GetVisualDescendants().OfType<TextBlock>()
+                        .Single(block => Equals(block.Tag, "SendPing"));
+                    var authoredInput = EventBox("secondChild").GetVisualDescendants().OfType<TextBlock>()
+                        .Single(block => block.Text == "> AcceptPing : Ping");
+                    var from = authoredOutput.TranslatePoint(new Point(authoredOutput.Bounds.Width - 2, 14), window).Value;
+                    var to = authoredInput.TranslatePoint(new Point(2, 14), window).Value;
+                    window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+                    window.MouseMove(to, RawInputModifiers.LeftMouseButton);
+                    window.MouseUp(to, MouseButton.Left, RawInputModifiers.None);
+                    Assert.Contains(root.EventGraph.Connections, edge => edge.Source == "child" && edge.Signal == "SendPing" &&
+                        edge.Target == "secondChild" && edge.Input == "AcceptPing");
+                    Assert.True(saves >= 4);
+                    Assert.True(codeGenerations >= 4);
+                    var addCondition = graphToolbar.Children.OfType<Button>().Single(button => button.Name == "AddConditionRepeaterButton");
+                    Assert.True(addCondition.IsEnabled);
+                    Assert.Equal("Add condition repeater", ToolTip.GetTip(addCondition));
+                    addCondition.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    var condition = Assert.Single(root.EventGraph.Nodes, node => node.CustomConditionName != null);
+                    Assert.Contains(EventBox(condition.Key).GetVisualDescendants().OfType<TextBlock>(),
+                        block => block.Text == "Condition repeater");
+                    Assert.True(history.Undo());
+                    Assert.DoesNotContain(root.EventGraph.Nodes, node => node.CustomConditionName != null);
+                    return;
+                }
+                if (conditionOnly)
+                {
+                    var add = graphToolbar.Children.OfType<Button>().Single(button => button.Name == "AddConditionRepeaterButton");
+                    Assert.True(add.IsEnabled);
+                    add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    var node = Assert.Single(root.EventGraph.Nodes, item => item.CustomConditionName != null);
+                    var key = node.Key;
+                    Border ConditionBox() => canvas.Children.OfType<Border>().Single(box => Equals(box.Tag, key));
+                    var name = ConditionBox().GetVisualDescendants().OfType<TextBox>().Single();
+                    Assert.True(name.Focus());
+                    name.Text = "Can walk";
+                    Assert.True(add.Focus());
+                    Assert.Equal("Can walk", root.EventGraph.GetNode(key).CustomConditionName);
+                    Assert.True(history.Undo());
+                    Assert.Equal("Condition", root.EventGraph.GetNode(key).CustomConditionName);
+                    Assert.True(history.Redo());
+                    Assert.Equal("Can walk", root.EventGraph.GetNode(key).CustomConditionName);
+                    root.EventGraph.GetNode(key).X = 30;
+                    root.EventGraph.GetNode(key).Y = 400;
+                    hooks.Shoot(new PropertyChangedHook { Component = root, Property = new Property { Name = "Name" } });
+                    window.UpdateLayout();
+                    var conditionOutput = ConditionBox().GetVisualDescendants().OfType<TextBlock>().Single(block => Equals(block.Tag, "BecameTrue"));
+                    var stateBox = canvas.Children.OfType<Border>().Single(box => Equals(box.Tag, "walk"));
+                    var stateInput = stateBox.GetVisualDescendants().OfType<TextBlock>().Single(block => block.Text == "> Activate");
+                    var from = conditionOutput.TranslatePoint(new Point(conditionOutput.Bounds.Width - 2, 14), window).Value;
+                    var to = stateInput.TranslatePoint(new Point(2, 14), window).Value;
+                    window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+                    window.MouseMove(to, RawInputModifiers.LeftMouseButton);
+                    window.MouseUp(to, MouseButton.Left, RawInputModifiers.None);
+                    Assert.Contains(root.EventGraph.Connections, edge => edge.Source == key && edge.Target == "walk"
+                        && edge.Input == "$state:Activate:walk");
+                    Assert.True(history.Undo());
+                    Assert.Empty(root.EventGraph.Connections);
+                    Assert.True(history.Redo());
+                    Assert.Single(root.EventGraph.Connections);
+                    window.UpdateLayout();
+                    var rootBox = canvas.Children.OfType<Border>().Single(box => Equals(box.Tag, ""));
+                    var triggerSource = rootBox.GetVisualDescendants().OfType<TextBlock>().Single(block => Equals(block.Tag, "OnUpdated"));
+                    var conditionInput = ConditionBox().GetVisualDescendants().OfType<TextBlock>()
+                        .Single(block => block.Text == "> Trigger : TypeOEvent");
+                    from = triggerSource.TranslatePoint(new Point(triggerSource.Bounds.Width - 2, 14), window).Value;
+                    to = conditionInput.TranslatePoint(new Point(2, 14), window).Value;
+                    window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+                    window.MouseMove(to, RawInputModifiers.LeftMouseButton);
+                    window.MouseUp(to, MouseButton.Left, RawInputModifiers.None);
+                    Assert.Contains(root.EventGraph.Connections, edge => edge.Source == "" && edge.Signal == "OnUpdated"
+                        && edge.Target == key && edge.Input == "Trigger");
+                    var conditionHeader = ConditionBox().GetVisualDescendants().OfType<Border>().Single(border => border.ContextMenu != null);
+                    var remove = conditionHeader.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Delete condition repeater"));
+                    remove.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+                    Assert.Null(root.EventGraph.GetNode(key));
+                    Assert.Empty(root.EventGraph.Connections);
+                    Assert.True(history.Undo());
+                    Assert.Equal("Can walk", root.EventGraph.GetNode(key).CustomConditionName);
+                    Assert.Equal(2, root.EventGraph.Connections.Count);
+                    return;
+                }
+                if (stateOnly)
+                {
+                    var logicBox = canvas.Children.OfType<Border>().Single(box => Equals(box.Tag, "stateLogic"));
+                    var stateLabels = logicBox.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text).ToList();
+                    Assert.DoesNotContain("> Activate Walk", stateLabels);
+                    Assert.DoesNotContain("> Deactivate Walk", stateLabels);
+                    Assert.DoesNotContain("> Toggle Walk", stateLabels);
+                    Assert.Empty(root.EventGraph.Connections);
+                    return;
+                }
                 if (aliasOnly)
                 {
                     var key = "Pulse:" + typeof(EventSystemTests.Ping).FullName;
@@ -1706,13 +2662,15 @@ public class EventGraphTests
                             host.UpdateLayout();
                             Assert.Equal(PlacementMode.AnchorAndGravity, menu.Placement);
                             Assert.NotNull(menu.PlacementRect);
-                            var item = Assert.IsType<MenuItem>(Assert.Single(menu.Items));
+                            var item = component == null
+                                ? Assert.IsType<MenuItem>(Assert.Single(menu.Items))
+                                : menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Explorer action"));
                             Assert.True(item.Bounds.Width > 0 && item.Bounds.Height > 0);
                             var position = item.TranslatePoint(new Point(0, 0), menu).Value;
                             Assert.True(position.X >= 0 && position.Y >= 0);
                             Assert.True(position.X + item.Bounds.Width <= menu.Bounds.Width);
                             Assert.True(position.Y + item.Bounds.Height <= menu.Bounds.Height);
-                            Assert.InRange(menu.Bounds.Height - item.Bounds.Height, 0, 30);
+                            Assert.InRange(menu.Bounds.Height - menu.Items.OfType<Control>().Sum(control => control.Bounds.Height), 0, 30);
                             if (firstSize.HasValue) Assert.Equal(firstSize.Value, menu.Bounds.Size);
                             else firstSize = menu.Bounds.Size;
                             if (component != null)
@@ -2428,8 +3386,9 @@ public class EventGraphTests
             });
             using var panel = new GraphPanel(project, resources);
             var graphToolbar = panel.CreateToolbarControl();
-            Assert.Equal(new[] { "AddGroupButton", "AddPassThroughButton", "AddAndRepeaterButton", "AddOrRepeaterButton" },
+            Assert.Equal(new[] { "AddGroupButton", "AddPassThroughButton", "AddAndRepeaterButton", "AddOrRepeaterButton", "AddConditionRepeaterButton" },
                 graphToolbar.Children.OfType<Button>().Select(button => button.Name));
+            Assert.True(graphToolbar.Children.OfType<Button>().Single(button => button.Name == "AddConditionRepeaterButton").IsEnabled);
             Assert.All(graphToolbar.Children.OfType<Button>(), button =>
             {
                 Assert.IsType<PathIcon>(button.Content);

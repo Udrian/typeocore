@@ -802,6 +802,7 @@ namespace TypeOEngine.Typedeaf.Core
                 {
                     updateLoop.Pop(logic);
                 }
+                logic.StopStates();
                 logic.DoCleanup();
                 DestroyObject(logic);
             }

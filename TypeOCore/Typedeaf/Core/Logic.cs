@@ -14,6 +14,18 @@ namespace TypeOEngine.Typedeaf.Core
     /// specific update behavior.</remarks>
     public abstract class Logic : TypeOObject, IUpdatable, IHasParent
     {
+        private sealed class State(bool initiallyActive, Action enter, Action<double> update, Action exit)
+        {
+            public bool InitiallyActive { get; } = initiallyActive;
+            public bool Active { get; set; }
+            public Action Enter { get; } = enter;
+            public Action<double> Update { get; } = update;
+            public Action Exit { get; } = exit;
+        }
+
+        private readonly Dictionary<string, State> _states = new(StringComparer.Ordinal);
+        private bool _statesStopped;
+
         /// <summary>
         /// Gets or sets the parent entity of the current entity.
         /// </summary>
@@ -34,6 +46,10 @@ namespace TypeOEngine.Typedeaf.Core
         [TypeOEvent]
         public EventSignal<TypeOEvent> OnActivated { get; private set; }
 
+        /// <summary>Raised after an update of this logic and its active states.</summary>
+        [TypeOEvent]
+        public EventSignal<TypeOEvent> OnUpdated { get; private set; }
+
         [TypeOEventHandler]
         public void SetActive()
         {
@@ -43,6 +59,77 @@ namespace TypeOEngine.Typedeaf.Core
                 Pause = false;
                 OnActivated.Emit(new TypeOEvent { Sender = this });
             }
+        }
+
+        /// <summary>Registers a named state and its lifecycle callbacks.</summary>
+        protected void DefineState(string id, bool initiallyActive, Action enter, Action<double> update, Action exit)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(id);
+            ArgumentNullException.ThrowIfNull(enter);
+            ArgumentNullException.ThrowIfNull(update);
+            ArgumentNullException.ThrowIfNull(exit);
+            if (!_states.TryAdd(id, new State(initiallyActive, enter, update, exit)))
+                throw new InvalidOperationException($"Logic state '{id}' is already defined.");
+        }
+
+        private State GetState(string id) =>
+            _states.TryGetValue(id, out var state) ? state :
+                throw new InvalidOperationException($"Logic state '{id}' is not defined.");
+
+        /// <summary>Gets whether a state is currently active.</summary>
+        public bool IsStateActive(string id) => GetState(id).Active;
+
+        /// <summary>Activates a state if it is not already active.</summary>
+        public void ActivateState(string id)
+        {
+            if (_statesStopped)
+                throw new InvalidOperationException("Cannot activate a state after the logic has been stopped.");
+            var state = GetState(id);
+            if (state.Active) return;
+            state.Active = true;
+            state.Enter();
+        }
+
+        /// <summary>Deactivates a state if it is active.</summary>
+        public void DeactivateState(string id)
+        {
+            var state = GetState(id);
+            if (!state.Active) return;
+            state.Active = false;
+            state.Exit();
+        }
+
+        /// <summary>Toggles the active status of a state.</summary>
+        public void ToggleState(string id)
+        {
+            if (IsStateActive(id)) DeactivateState(id);
+            else ActivateState(id);
+        }
+
+        internal void StartStates()
+        {
+            foreach (var id in _states.Where(pair => pair.Value.InitiallyActive).Select(pair => pair.Key).ToArray())
+            {
+                if (_statesStopped) break;
+                ActivateState(id);
+            }
+        }
+
+        internal void UpdateStates(double dt)
+        {
+            if (_states.Count == 0) return;
+            foreach (var state in _states.Values.ToArray())
+            {
+                if (Pause || _statesStopped) break;
+                if (state.Active) state.Update(dt);
+            }
+        }
+
+        internal void StopStates()
+        {
+            _statesStopped = true;
+            foreach (var id in _states.Keys.ToArray())
+                DeactivateState(id);
         }
 
         /// <summary>
