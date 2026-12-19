@@ -11,6 +11,9 @@ namespace TypeDCore.Components
         public override bool CanHaveChildren => false;
 
         /// <inheritdoc />
+        public override int MaxInstancesPerParent => 1;
+
+        /// <inheritdoc />
         public override void ChildrenFilter(FilterHelper filter)
         {
             filter.ExcludeAll = true;

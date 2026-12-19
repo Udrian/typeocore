@@ -607,7 +607,7 @@ namespace TypeOEngine.Typedeaf.Core
                         value = Services.TryGetValue(type, out var services) &&
                             services.TryGetValue(attribute.Id, out var service) ? service : null;
                     }
-                    else if (typeof(EntityData).IsAssignableFrom(type) || obj is Logic)
+                    else if (typeof(EntityData).IsAssignableFrom(type))
                     {
                         value = ResolveEntityData(obj, from ?? (obj as IHasParent)?.Parent, property);
                     }
@@ -628,17 +628,8 @@ namespace TypeOEngine.Typedeaf.Core
             private EntityData ResolveEntityData(TypeOObject obj, TypeOObject from, PropertyInfo property)
             {
                 var type = property.PropertyType;
-                if (obj is Logic && from != null)
-                {
-                    var ownerData = GetOwnerData(from, type);
-                    var matches = ownerData.Where(type.IsInstanceOfType).ToList();
-                    if (matches.Count > 1)
-                        throw InjectionError(obj, property, "matches more than one owned entity data object");
-                    if (matches.Count == 1)
-                        return matches[0];
-                    if (ownerData.Count > 0 && typeof(EntityData).IsAssignableFrom(type))
-                        throw InjectionError(obj, property, "does not match the owner's entity data");
-                }
+                if (obj is Logic)
+                    return (from as Entity)?.GetData(type);
 
                 if (!typeof(EntityData).IsAssignableFrom(type))
                     throw InjectionError(obj, property, "has an unsupported dependency type");
@@ -665,28 +656,6 @@ namespace TypeOEngine.Typedeaf.Core
                         ValidateDataDependencies(obj, dependency, path);
                 }
                 path.Remove(type);
-            }
-
-            private List<EntityData> GetOwnerData(TypeOObject owner, Type requestedType)
-            {
-                var result = new List<EntityData>();
-                if (owner is Entity entity)
-                    result.AddRange(entity.OwnedData);
-                foreach (var property in DataProperties.GetOrAdd(owner.GetType(), FindDataProperties))
-                {
-                    var declaredType = property.PropertyType;
-                    if (requestedType.IsInterface && declaredType.IsSealed && !requestedType.IsAssignableFrom(declaredType))
-                        continue;
-                    if (!typeof(EntityData).IsAssignableFrom(declaredType) &&
-                        !requestedType.IsAssignableFrom(declaredType) &&
-                        !declaredType.IsAssignableFrom(requestedType))
-                        continue;
-                    if (property.GetMethod == null)
-                        throw InjectionError(owner, property, "must have a getter to share entity data");
-                    if (property.GetValue(owner) is EntityData data && !result.Any(existing => ReferenceEquals(existing, data)))
-                        result.Add(data);
-                }
-                return result;
             }
 
             private static PropertyInfo[] FindDataProperties(Type type)

@@ -101,7 +101,7 @@ public abstract class EventComponentCode : ComponentTypeCode
             var lookup = component.RootBaseComponent.FullName switch
             {
                 "TypeOEngine.Typedeaf.Core.Engine.DrawStack" => $"{parentReference}.GetDrawStack({id})",
-                "TypeOEngine.Typedeaf.Core.Entities.EntityData" => $"{parentReference}.GetDataByID<{type}>({id})",
+                "TypeOEngine.Typedeaf.Core.Entities.EntityData" => $"{parentReference}.GetData<{type}>()",
                 "TypeOEngine.Typedeaf.Core.Logic" => $"{parentReference}.Logics.GetLogicByID<{type}>({path})",
                 "TypeOEngine.Typedeaf.Core.Entities.Entity" =>
                     (parent.RootBaseComponent.FullName == "TypeOEngine.Typedeaf.Core.Engine.DrawStack"

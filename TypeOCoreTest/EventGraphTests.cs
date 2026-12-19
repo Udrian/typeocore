@@ -422,7 +422,7 @@ public class EventGraphTests
         {
             var scene = engine.Context.Game.Scenes.SetScene(type);
             var source = scene.Entities.GetEntityByID<SignalGraphEntity>(scene.ID + "/stack/entity");
-            var target = source.GetDataByID<SignalGraphData>("data");
+            var target = source.GetData<SignalGraphData>();
             var drawableManager = drawableInStack ? scene.GetDrawStack("stack").DrawableManager : scene.Drawables;
             var targetDrawable = drawableManager.GetDrawableByID<SignalGraphDrawable>(scene.ID + "/" + drawableKey);
             scene.ChildAdded.Emit(new ChildAddedEvent(scene, source));

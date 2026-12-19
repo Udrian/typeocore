@@ -1164,7 +1164,7 @@ public class ComponentBaseTypeTests
         code.GenerateEntity();
 
         Assert.Contains("protected Game.Stats Stats", code.Output);
-        Assert.Contains("get => GetDataByID<Game.Stats>(\"stats\");", code.Output);
+        Assert.Contains("get => GetData<Game.Stats>();", code.Output);
         Assert.Contains("protected Game.Sprite Sprite", code.Output);
         Assert.Contains("public Game.Sprite Sprite2", code.Output);
         Assert.Contains("this.CreateData<Game.Stats>(\"stats\");", code.Output);
@@ -1194,7 +1194,7 @@ public class ComponentBaseTypeTests
     }
 
     [Fact]
-    public void ChildProperties_UseLocalForDataWithEmptyId()
+    public void ChildProperties_UseTypeLookupForDataWithEmptyId()
     {
         var entity = Derive("Player", CoreComponent.EntityComponent());
         var data = Child("Stats", CoreComponent.EntityDataComponent(), false);
@@ -1203,8 +1203,31 @@ public class ComponentBaseTypeTests
         var code = new TestEntityCode(entity);
         code.GenerateEntity();
 
-        Assert.Contains("var child0 = this.CreateData<Game.Stats>(\"\");", code.Output);
-        Assert.Contains("child0.Health = 50;", code.Output);
+        Assert.Contains("this.CreateData<Game.Stats>(\"\");", code.Output);
+        Assert.Contains("this.Stats.Health = 50;", code.Output);
+    }
+
+    [Fact]
+    public void EntityDataChildren_AreLimitedToOnePerExactTypeIncludingInheritedChildren()
+    {
+        var root = CoreComponent.EntityDataComponent();
+        var baseEntity = Derive("Base", CoreComponent.EntityComponent());
+        var inherited = Child("Stats", root, false);
+        inherited.Template = new EntityDataComponentTemplate();
+        baseEntity.Children.Add(inherited);
+        var entity = Derive("Actor", baseEntity);
+        entity.Template = new EntityComponentTemplate();
+        typeof(TypeD.Components.ComponentTemplate).GetProperty(nameof(TypeD.Components.ComponentTemplate.Component))
+            .SetValue(entity.Template, entity);
+        var duplicate = Child("Stats", root, false);
+        duplicate.Template = new EntityDataComponentTemplate();
+        var other = Child("OtherStats", root, false);
+        other.Template = new EntityDataComponentTemplate();
+
+        Assert.False(entity.Template.CanAddChild(duplicate));
+        Assert.True(entity.Template.CanAddChild(other));
+        inherited.Removed = true;
+        Assert.True(entity.Template.CanAddChild(duplicate));
     }
 
     [Fact]
@@ -1236,7 +1259,7 @@ public class ComponentBaseTypeTests
         actor.DefinitionChildren.Add(data);
         scene.Children.Add(actor);
         var generated = GenerateSceneCode(scene);
-        Assert.Contains("GetDataByID<Game.Stats>(\"stats\")", generated);
+        Assert.Contains("GetData<Game.Stats>()", generated);
         Assert.Contains(".Health = 50;", generated);
         Assert.DoesNotContain("$TypeD.EntityDataTemplate", generated);
         Assert.True(data.IsPropertyReadOnly(data.Properties.Single(property => property.Name == "Health")));

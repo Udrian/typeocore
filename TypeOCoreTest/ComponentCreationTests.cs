@@ -1564,19 +1564,27 @@ public class ComponentCreationTests
         var dataType = new Component { Namespace = "Game", ClassName = "Stats", BaseInheritedComponent = dataRoot };
         dataType.CustomProperties.Add(new CustomProperty { Name = "Health", TypeName = typeof(int).FullName, DefaultValue = 42 });
         var entityType = new Component { Namespace = "Game", ClassName = "Actor", BaseInheritedComponent = CoreComponent.EntityComponent() };
+        var logicType = new Component { Namespace = "Game", ClassName = "Movement", BaseInheritedComponent = CoreComponent.LogicComponent() };
+        var logicChild = new Component { Namespace = "Game", ClassName = "Movement", BaseInheritedComponent = CoreComponent.LogicComponent(), Public = true };
+        entityType.Children.Add(logicChild);
         var child = new Component { Namespace = "Game", ClassName = "Stats", BaseInheritedComponent = dataRoot, Public = true };
         child.Properties.Add(new Property { Name = "ID", Value = "stats", ReadOnly = true });
         child.Properties.Add(new Property { Name = "Health", Type = typeof(int), Value = 75 });
         entityType.Children.Add(child);
 
         var (dataSource, dataGenerated) = new TestEntityDataCode(dataType).GenerateForTest();
+        var (logicSource, logicGenerated) = new TestLogicCode(logicType).GenerateForTest();
+        logicSource = logicSource.Replace("protected virtual void InternalInitialize()",
+            "[TypeOEngine.Typedeaf.Core.Attributes.TypeOInject] public Stats Data { get; private set; }\nprotected virtual void InternalInitialize()");
         var (entitySource, entityGenerated) = new TestEntityCode(entityType).GenerateForTest();
+        Assert.True(entityGenerated.IndexOf("CreateData<Game.Stats>", StringComparison.Ordinal)
+            < entityGenerated.IndexOf("Logics.Create<Game.Movement>", StringComparison.Ordinal));
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
             .Split(Path.PathSeparator)
             .Select(path => MetadataReference.CreateFromFile(path))
             .Append(MetadataReference.CreateFromFile(typeof(TypeOEngine.Typedeaf.Core.Entities.Entity).Assembly.Location));
         var compilation = CSharpCompilation.Create("GeneratedEntityDataChild",
-            new[] { dataSource, dataGenerated, entitySource, entityGenerated }.Select(source => CSharpSyntaxTree.ParseText(source)),
+            new[] { dataSource, dataGenerated, logicSource, logicGenerated, entitySource, entityGenerated }.Select(source => CSharpSyntaxTree.ParseText(source)),
             references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         using var assembly = new MemoryStream();
         var result = compilation.Emit(assembly);
@@ -1588,7 +1596,9 @@ public class ComponentCreationTests
         var scene = engine.Context.Game.Scenes.CreateScene<TypeOTest.InjectionScene>();
         var actor = scene.Entities.Create(actorType, "actor");
         var data = actorType.GetProperty("Stats").GetValue(actor);
-        Assert.Same(data, actor.GetDataByID<TypeOEngine.Typedeaf.Core.Entities.EntityData>("stats"));
+        var logic = actorType.GetProperty("Movement").GetValue(actor);
+        Assert.Same(data, logic.GetType().GetProperty("Data").GetValue(logic));
+        Assert.Same(data, actor.GetType().GetMethod("GetData").MakeGenericMethod(data.GetType()).Invoke(actor, null));
         Assert.Equal(75, data.GetType().GetProperty("Health").GetValue(data));
         Assert.Same(data, engine.Context.GetTypeOObjectByID<TypeOEngine.Typedeaf.Core.Entities.EntityData>($"{scene.ID}/actor/stats"));
         actor.DestroyData((TypeOEngine.Typedeaf.Core.Entities.EntityData)data);

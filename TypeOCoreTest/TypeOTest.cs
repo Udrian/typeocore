@@ -270,21 +270,10 @@ namespace TypeOCoreTest
         public class SharedDataLogic : Logic
         {
             [TypeOInject]
-            public IDataContract Data { get; private set; }
-            public bool DataReadyAtInitialize { get; private set; }
-            protected override void Initialize() => DataReadyAtInitialize = ((TestEntityData)Data).Initialized;
-            protected override void Cleanup() { }
-            public override void Update(double dt) { }
-        }
-
-        public class OwnedDataLogic : Logic
-        {
-            [TypeOInject]
-            private Context Runtime { get; set; }
-            [TypeOInject]
             public TestEntityData Data { get; private set; }
-            protected override void Initialize() { }
-            protected override void Cleanup() => Runtime.DestroyObject(Data);
+            public bool DataReadyAtInitialize { get; private set; }
+            protected override void Initialize() => DataReadyAtInitialize = Data.Initialized;
+            protected override void Cleanup() { }
             public override void Update(double dt) { }
         }
 
@@ -296,21 +285,6 @@ namespace TypeOCoreTest
             protected override void Cleanup() { }
             public override void Update(double dt) { }
         }
-
-        public class ManualDataOwnerBase : Entity
-        {
-            private TestEntityData CurrentData { get; set; }
-            public IDisposable Unrelated => throw new InvalidOperationException("Unrelated getter was called");
-            public UnrelatedData OtherData => throw new InvalidOperationException("Unrelated data getter was called");
-            public void SetData(TestEntityData data) => CurrentData = data;
-        }
-
-        public sealed class UnrelatedData : EntityData
-        {
-            protected override void Initialize() { }
-        }
-
-        public class ManualDataOwner : ManualDataOwnerBase { }
 
         public class UnmanagedDataOwner : Entity
         {
@@ -352,7 +326,7 @@ namespace TypeOCoreTest
         public class FailingSharedDataLogic : Logic
         {
             [TypeOInject]
-            public IDataContract Data { get; private set; }
+            public TestEntityData Data { get; private set; }
             protected override void Initialize() => throw new InvalidOperationException("logic failed");
             protected override void Cleanup() { }
             public override void Update(double dt) { }
@@ -374,20 +348,48 @@ namespace TypeOCoreTest
             protected override void Initialize() { }
         }
 
-        public class DuplicateDataOwner : Entity
-        {
-            [TypeOInject]
-            public TestEntityData First { get; private set; }
-            [TypeOInject]
-            public TestEntityData Second { get; private set; }
-        }
-
         public class OptionalEntityData : TypeOObject
         {
             [TypeOInject(Optional = true)]
             public EntityData Data { get; private set; }
             protected override void Initialize() { }
             protected override void Cleanup() { }
+        }
+
+        public class OptionalDataLogic : Logic
+        {
+            [TypeOInject(Optional = true)]
+            public TestEntityData Data { get; private set; }
+            protected override void Initialize() { }
+            protected override void Cleanup() { }
+            public override void Update(double dt) { }
+        }
+
+        public class InterfaceDataLogic : Logic
+        {
+            [TypeOInject]
+            public IDataContract Data { get; private set; }
+            protected override void Initialize() { }
+            protected override void Cleanup() { }
+            public override void Update(double dt) { }
+        }
+
+        public class DerivedEntityData : TestEntityData { }
+
+        public class ReentrantEntityData : EntityData
+        {
+            public string DuplicateError { get; private set; }
+            protected override void Initialize()
+            {
+                try
+                {
+                    ((Entity)Parent).CreateData<ReentrantEntityData>();
+                }
+                catch (InvalidOperationException exception)
+                {
+                    DuplicateError = exception.Message;
+                }
+            }
         }
 
         [Fact]
@@ -400,14 +402,15 @@ namespace TypeOCoreTest
             var scene = context.Game.Scenes.CreateScene<InjectionScene>();
             var first = scene.Entities.Create<DataOwner>();
             var second = scene.Entities.Create<DataOwner>();
+            var data = first.CreateData<TestEntityData>();
             var logic = first.Logics.Create<SharedDataLogic>(pushToUpdateLoop: false);
-            var data = first.Data;
 
             Assert.True(first.DataReadyAtInitialize);
             Assert.True(logic.DataReadyAtInitialize);
             Assert.Same(first, data.Entity);
             Assert.Same(context, data.Runtime);
             Assert.Same(data, logic.Data);
+            Assert.NotSame(data, first.Data);
             Assert.NotSame(data, second.Data);
             Assert.Equal(1, data.InitializeCount);
             Assert.Contains(data, context.ListAllTypeOObjects());
@@ -440,10 +443,11 @@ namespace TypeOCoreTest
             Assert.NotSame(owner.Data, child);
             Assert.Same(owner, child.Parent);
             Assert.Same(owner, child.Entity);
-            Assert.Same(child, owner.GetDataByID<TestEntityData>("data"));
+            Assert.Same(child, owner.GetData<TestEntityData>());
             Assert.Same(child, context.GetTypeOObjectByID<TestEntityData>($"{scene.ID}/owner/data"));
-            Assert.Throws<InvalidOperationException>(() => owner.CreateData<TestEntityData>("data"));
-            Assert.Throws<InvalidOperationException>(() => owner.Logics.Create<SharedDataLogic>(pushToUpdateLoop: false));
+            Assert.Throws<InvalidOperationException>(() => owner.CreateData<TestEntityData>("other-id"));
+            Assert.Throws<InvalidOperationException>(() => owner.CreateData<DerivedEntityData>("data"));
+            Assert.Same(child, owner.Logics.Create<SharedDataLogic>(pushToUpdateLoop: false).Data);
 
             var other = scene.Entities.Create<Entity>("other");
             var otherChild = other.CreateData<TestEntityData>("data");
@@ -455,7 +459,7 @@ namespace TypeOCoreTest
             owner.DestroyData(child);
             Assert.False(child.Initialized);
             Assert.Equal(1, child.CleanupCount);
-            Assert.Null(owner.GetDataByID<TestEntityData>("data"));
+            Assert.Null(owner.GetData<TestEntityData>());
             Assert.True(owner.Data.Initialized);
 
             var replacement = owner.CreateData<TestEntityData>("data");
@@ -471,44 +475,45 @@ namespace TypeOCoreTest
         }
 
         [Fact]
-        public void Inject_LogicWithoutOwnerDataCreatesAndCleansUpItsOwnData()
+        public void EntityDataChildren_RejectDuplicateTypeDuringInitialization()
+        {
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
+                .SetLogger<TestLogger>(new DefaultLoggerOption()));
+            typeO.Start();
+            var owner = typeO.Context.Game.Scenes.CreateScene<InjectionScene>().Entities.Create<Entity>();
+
+            var data = owner.CreateData<ReentrantEntityData>();
+
+            Assert.Contains("already exists", data.DuplicateError);
+            Assert.Same(data, owner.GetData<ReentrantEntityData>());
+        }
+
+        [Fact]
+        public void Inject_LogicRequiresOwnerDataUnlessOptional()
         {
             var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
                 .SetLogger<TestLogger>(new DefaultLoggerOption()));
             typeO.Start();
             var context = typeO.Context;
             var owner = context.Game.Scenes.CreateScene<InjectionScene>().Entities.Create<Entity>();
-            var logic = owner.Logics.Create<OwnedDataLogic>(pushToUpdateLoop: false);
-            var data = logic.Data;
-
-            Assert.Same(owner, data.Entity);
-            Assert.True(data.Initialized);
-            owner.Logics.Destroy(logic);
-            Assert.False(data.Initialized);
-            Assert.Equal(1, data.CleanupCount);
-            Assert.DoesNotContain(data, context.ListAllTypeOObjects());
-
-            var otherData = owner.Logics.Create<OwnedDataLogic>(pushToUpdateLoop: false).Data;
-            owner.Remove();
-            context.Game.Scenes.GetScene<InjectionScene>().Entities.ProcessRemovals();
-            Assert.False(otherData.Initialized);
-            Assert.Equal(1, otherData.CleanupCount);
-            Assert.DoesNotContain(otherData, context.ListAllTypeOObjects());
+            var error = Assert.Throws<InvalidOperationException>(() => owner.Logics.Create<UnmanagedDataLogic>(pushToUpdateLoop: false));
+            Assert.Contains("no available dependency", error.Message);
+            Assert.Null(owner.GetData<TestEntityData>());
+            Assert.Null(owner.Logics.Create<OptionalDataLogic>(pushToUpdateLoop: false).Data);
         }
 
         [Fact]
-        public void Inject_LogicRejectsAmbiguousOwnerData()
+        public void Inject_LogicRejectsInterfaceData()
         {
             var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
                 .SetLogger<TestLogger>(new DefaultLoggerOption()));
             typeO.Start();
-            var owner = typeO.Context.Game.Scenes.CreateScene<InjectionScene>().Entities.Create<DuplicateDataOwner>();
+            var owner = typeO.Context.Game.Scenes.CreateScene<InjectionScene>().Entities.Create<Entity>();
+            owner.CreateData<TestEntityData>();
 
-            var error = Assert.Throws<InvalidOperationException>(() => owner.Logics.Create<SharedDataLogic>());
+            var error = Assert.Throws<InvalidOperationException>(() => owner.Logics.Create<InterfaceDataLogic>());
 
-            Assert.Contains("more than one", error.Message);
-            Assert.True(owner.First.Initialized);
-            Assert.True(owner.Second.Initialized);
+            Assert.Contains("unsupported dependency type", error.Message);
         }
 
         [Fact]
@@ -519,8 +524,8 @@ namespace TypeOCoreTest
             typeO.Start();
             var context = typeO.Context;
             var owner = context.Game.Scenes.CreateScene<InjectionScene>().Entities.Create<Entity>();
+            var data = owner.CreateData<TestEntityData>();
             var logic = owner.Logics.Create<UnmanagedDataLogic>(pushToUpdateLoop: false);
-            var data = logic.Data;
 
             owner.Logics.Destroy(logic);
 
@@ -532,31 +537,30 @@ namespace TypeOCoreTest
         }
 
         [Fact]
-        public void Inject_LogicUsesCurrentPrivateInheritedDataProperty()
+        public void GetData_UsesExactTypeAndLogicUsesCurrentOwnedData()
         {
             var typeO = Assert.IsType<TypeO>(TypeO.Create<TestGame>(GameName)
                 .SetLogger<TestLogger>(new DefaultLoggerOption()));
             typeO.Start();
             var context = typeO.Context;
-            var owner = context.Game.Scenes.CreateScene<InjectionScene>().Entities.Create<ManualDataOwner>();
-            var first = new TestEntityData();
-            var second = new TestEntityData();
-            context.InitializeObject(first, owner);
-            context.InitializeObject(second, owner);
-            owner.SetData(first);
-
+            var owner = context.Game.Scenes.CreateScene<InjectionScene>().Entities.Create<Entity>();
+            var derived = owner.CreateData<DerivedEntityData>();
+            Assert.Null(owner.GetData<TestEntityData>());
+            Assert.Same(derived, owner.GetData<DerivedEntityData>());
+            var first = owner.CreateData<TestEntityData>();
             var firstLogic = owner.Logics.Create<SharedDataLogic>(pushToUpdateLoop: false);
-            owner.SetData(second);
+            owner.Logics.Destroy(firstLogic);
+            owner.DestroyData(first);
+            var second = owner.CreateData<TestEntityData>();
             var secondLogic = owner.Logics.Create<SharedDataLogic>(pushToUpdateLoop: false);
 
             Assert.Same(first, firstLogic.Data);
             Assert.Same(second, secondLogic.Data);
-            owner.Logics.Destroy(firstLogic);
             owner.Logics.Destroy(secondLogic);
-            Assert.True(first.Initialized);
+            Assert.False(first.Initialized);
             Assert.True(second.Initialized);
-            context.DestroyObject(first);
-            context.DestroyObject(second);
+            owner.DestroyData(second);
+            owner.DestroyData(derived);
         }
 
         [Fact]
@@ -630,13 +634,14 @@ namespace TypeOCoreTest
             typeO.Start();
             var context = typeO.Context;
             var owner = context.Game.Scenes.CreateScene<InjectionScene>().Entities.Create<DataOwner>();
+            var data = owner.CreateData<TestEntityData>();
 
             var error = Assert.Throws<InvalidOperationException>(() => owner.Logics.Create<FailingSharedDataLogic>());
 
             Assert.Equal("logic failed", error.Message);
-            Assert.True(owner.Data.Initialized);
-            Assert.Equal(0, owner.Data.CleanupCount);
-            Assert.Contains(owner.Data, context.ListAllTypeOObjects());
+            Assert.True(data.Initialized);
+            Assert.Equal(0, data.CleanupCount);
+            Assert.Contains(data, context.ListAllTypeOObjects());
         }
 
         [Fact]

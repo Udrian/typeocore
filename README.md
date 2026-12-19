@@ -47,11 +47,14 @@ In TypeDitor, select **EntityData** in the Create Component dialog to create an
 entity data type or derive one from an existing entity data component. Add custom
 properties there and implement `InternalInitialize` and `Cleanup` in its generated
 source. Entity data components are leaf types and can be added as children of an
-entity. Each child creates a separate owned data instance, including when the
-entity also has an injected property of the same type. Public child nodes expose
-their instances to game code. Data children are initialized during entity
-initialization, and their editor property overrides are applied afterward.
-They are cleaned up with their entity.
+entity. An entity can have at most one data child of each exact type; a base type
+and a derived type count separately. Use `entity.GetData<MyData>()` to get that
+child, or null when it does not exist. Public child nodes expose their instances
+to game code. Data children are initialized before the other children generated
+in the same component, and their editor property overrides are applied afterward.
+They are cleaned up with their entity. Base component initialization runs first,
+so a base component's logic cannot depend on data added only by a derived component
+or to an already-created entity instance.
 
 Open **View > Panels > Data** to see placed entity data children in a table. Choose an exact
 EntityData type, then edit its properties (except ID and Name) using the same editors and undo history
@@ -80,15 +83,12 @@ cleans up their data, and unregisters it. Override
 the data's `Cleanup` to release its resources. Initialization failures are not
 rolled back automatically.
 
-An owned `Logic` can mark a compatible data property with `[TypeOInject]` to
-receive the owner's existing instance, including through an interface implemented
-by the data class. If the owner has no data, a concrete data property on the
-logic creates data owned by that logic instead. A logic that owns its data must
-inject `Context` and call `Context.DestroyObject(data)` in its `Cleanup`;
-destroying logic never automatically cleans its data, which may be shared.
-Multiple matching instances (including data children) or an incompatible owner cause an injection error. TypeO finds the
-current data value by reflecting over the owner's data properties, including
-private, inherited, and unmarked properties.
+An owned `Logic` can mark a concrete `EntityData` property with `[TypeOInject]`
+to receive its entity parent's data child of that exact type. A missing child
+causes an injection error unless the property is optional; interface-typed
+data injection is not supported. Data created through an injected property on
+the owner is separate from its data children and is not returned by `GetData`.
+Destroying logic does not destroy its parent's data.
 
 ## Events
 
