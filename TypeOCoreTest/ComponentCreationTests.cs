@@ -21,6 +21,7 @@ using TypeDCore.Models.Data.Hooks;
 using TypeDCore.Models.Data.SettingContexts;
 using TypeDCore.Models.Data.PropertyDefinitions;
 using TypeDCore.Models.Interfaces;
+using TypeDCore.View.Panels;
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 using TypeOEngine.Typedeaf.Core.Interfaces;
@@ -781,7 +782,10 @@ public class ComponentCreationTests
     }
 
     [Fact]
-    public void CreationMenus_UseOneActionAndPreserveBrowserNamespace()
+    public Task CreationMenus_UseOneActionAndPreserveBrowserNamespace() =>
+        AvaloniaTestSession.Run(CheckCreationMenus);
+
+    private static void CheckCreationMenus()
     {
         var initializerType = typeof(CoreComponent).Assembly.GetType("TypeDCore.TypeDCoreInitializer", true);
         var initializer = Activator.CreateInstance(initializerType, true);
@@ -805,9 +809,20 @@ public class ComponentCreationTests
         var resources = DispatchProxy.Create<IResourceModel, CallbackProxy>();
         var clipboard = DispatchProxy.Create<INodeClipboardModel, CallbackProxy>();
         ((CallbackProxy)clipboard).Callback = (method, args) => false;
-        ((CallbackProxy)resources).Callback = (method, args) => clipboard;
+        var hooks = (IHookModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.HookModel", true));
+        ((CallbackProxy)resources).Callback = (method, args) =>
+        {
+            var service = method.GetGenericArguments()[0];
+            if (service == typeof(INodeClipboardModel)) return clipboard;
+            if (service == typeof(INodeSelectionModel)) return selection;
+            if (service == typeof(IHookModel)) return hooks;
+            throw new InvalidOperationException(service.Name);
+        };
         initializerType.GetProperty("Resources").SetValue(initializer, resources);
         var project = (Project)RuntimeHelpers.GetUninitializedObject(typeof(Project));
+        using var graphPanel = new GraphPanel(project, resources);
+        initializerType.GetProperty("GraphPanel", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(initializer, graphPanel);
 
         void CheckMenu(MenuItem item, string expectedNamespace)
         {
