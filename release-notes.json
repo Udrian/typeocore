@@ -1,3 +1,17 @@
 {
-  "releases": []
+  "releases": [
+    {
+      "version": "2.0.0",
+      "features": [
+        "Add object and global event signals, event handlers, and event repeaters.",
+        "Add logic states, entity data objects, and injected dependencies."
+      ],
+      "fixes": [
+        "Improve object lifecycle, event dispatch, scene management, and editor integration."
+      ],
+      "breakingChanges": [
+        "Remove the IHasContext, IHasGame, IHasScene, IHasEntity, IHasData, IEntityData, and ServiceId APIs; migrate to TypeOInject and TypeOObject-based EntityData."
+      ]
+    }
+  ]
 }
