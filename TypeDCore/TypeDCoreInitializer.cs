@@ -67,6 +67,7 @@ namespace TypeDCore
         EditorToolModel EditorToolModel { get; set; }
         DataPanel DataPanel { get; set; }
         GraphPanel GraphPanel { get; set; }
+        TimelinePanel TimelinePanel { get; set; }
         EntityDataTemplateModel EntityDataTemplates { get; set; }
 
         // Commands
@@ -110,6 +111,7 @@ namespace TypeDCore
             PropertyModel.Register(new Vec2PropertyDefinition());
             PropertyModel.Register(new Vec2iPropertyDefinition());
             PropertyModel.Register(new ColorPropertyDefinition());
+            PropertyModel.Register(new AnimationClipPropertyDefinition());
             PropertyModel.Register(new ContentPropertyDefinition(Resources.Get<IContentProvider>()));
             Resources.Get<ISettingModel>().InitContext<ViewerSettingContext>(project);
             Resources.Get<ISettingModel>().InitContext<OutputSettingContext>(project);
@@ -191,6 +193,8 @@ namespace TypeDCore
             PanelModel.AttachPanel("typed_data", "Data", DataPanel, Alignment.Bottom);
             GraphPanel = new GraphPanel(project, Resources);
             PanelModel.AttachPanel("typed_graph", "Graph", GraphPanel, Alignment.Unset);
+            TimelinePanel = new TimelinePanel(project, Resources);
+            PanelModel.AttachPanel("typed_timeline", "Timeline", TimelinePanel, Alignment.Bottom);
 
             // Data
             ComponentProvider.AddBaseTypeComponent(CoreComponent.EntityComponent());
@@ -209,6 +213,7 @@ namespace TypeDCore
             // Properties
             foreach (var type in new[] { typeof(Vec2), typeof(Vec2i), typeof(Color), typeof(TypeOEngine.Typedeaf.Core.Engine.Contents.Content) })
                 PropertyModel.Unregister(type);
+            PropertyModel.Unregister(typeof(TypeOEngine.Typedeaf.Core.Entities.Drawables.AnimationClip));
 
             CreateComponentTypeCommand.Dispose();
             CreateEntityTypeCommand.Dispose();
@@ -266,6 +271,8 @@ namespace TypeDCore
             DataPanel.Dispose();
             PanelModel.DetachPanel("typed_graph");
             GraphPanel.Dispose();
+            PanelModel.DetachPanel("typed_timeline");
+            TimelinePanel.Dispose();
             EntityDataTemplates.Dispose();
             PanelModel.RemoveViewer<ConsoleViewer>();
 
@@ -408,6 +415,16 @@ namespace TypeDCore
             {
                 Name = "Graph",
                 CreateControl = GraphPanel.CreateToolbarControl
+            });
+            hook.Toolbar.Add("Animation Control", new ToolbarItem
+            {
+                Name = "Animation Control",
+                CreateControl = TimelinePanel.CreateToolbarControl
+            });
+            hook.Toolbar.Add("Animation Timeline", new ToolbarItem
+            {
+                Name = "Animation Timeline",
+                CreateControl = TimelinePanel.CreateTimelineToolbarControl
             });
 
             hook.Menu.Items.Add(
@@ -1161,20 +1178,7 @@ namespace TypeDCore
                     && custom.Access != CustomPropertyAccess.Public) == true)
                     continue;
 
-                var typeOPropertyAttribute = property.GetCustomAttribute<TypeOPropertyAttribute>(true);
-
-                if(typeOPropertyAttribute == null)
-                {
-                    var interfaces = property.DeclaringType.GetInterfaces();
-                    foreach(var interfaze in interfaces)
-                    {
-                        var interfaceProp = interfaze.GetProperty(property.Name);
-                        if (interfaceProp == null) continue;
-                        typeOPropertyAttribute = interfaceProp.GetCustomAttribute<TypeOPropertyAttribute>(true);
-                        if(typeOPropertyAttribute != null)
-                            break;
-                    }
-                }
+                var typeOPropertyAttribute = TypeOPropertyAttribute.Find(property);
 
                 if (typeOPropertyAttribute != null)
                 {

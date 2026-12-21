@@ -1,5 +1,97 @@
 # typeocore
 
+## Editor timeline
+
+With Basic2d enabled, create an entity type based on **AnimationEntity** (which
+inherits **Entity2d**) and add children, such as drawables, entities, logic, or
+entity data. Open **View > Panels > Timeline** and focus the animation or a child.
+Add as many layers as needed. Select a layer and use **+** beside **Layer children** to choose an
+available child. Right-click a layer child for **Add to layer**, **Remove from
+layer**, or **Select Properties**. A layer may contain multiple children, and a
+child may appear in multiple layers. Newly added children initially have all eligible
+properties selected. An asterisk marks a customized selection; hover over the child
+to see its selected properties.
+The layer list, timeline, and children/properties sections scroll independently;
+timeline tracks retain their layer names when the sections are scrolled apart.
+Use **+** beside **Layers** to add a layer, and drag a layer's grip to reorder it.
+Right-click a layer to add or remove a layer, **Disable/Enable** its animation
+contribution, or open **Animation blending...**. Disabled layers keep their
+children and keyframes but do not affect playback; the children remain visible.
+Disabled and blended layers display indicators in the layer list.
+
+Set properties in the Properties panel, place the playhead, and use **Add
+keyframe** to record the selected properties of every child in the layer. Adding
+at an existing frame updates that pose. Scrubbing previews recorded values in the viewer and Properties panel
+without changing the designer's base property values. Editing a property changes
+its base value; record again to update a pose. Closing the Timeline restores the
+base values in the Properties panel. Before a property's first keyframe, its base
+value is used. Record **Hidden** to change drawable visibility.
+Click a diamond to select it, drag it to move it (snapped to whole frames), or use
+its context menu to remove it. A marker cannot move onto another marker in the same layer.
+Right-click the timeline to **Add keyframe** at the clicked frame. A track's menu
+also includes the layer options; a keyframe's menu includes **Remove keyframe**,
+**Interpolate**, and **Lock/Unlock keyframe**. Locked markers have a black center
+dot and cannot be individually moved or deleted. Recording over an existing
+marker retains its lock; removing its entire layer is still allowed.
+With the timeline focused, **Delete** removes the selected unlocked marker,
+**Left/Right** steps the playhead one frame, and **Shift+Left/Right** moves the
+selected unlocked marker one frame (or steps the playhead when no marker is selected).
+With an **AnimationEntity** or one of its children selected, editor commands provide
+**Ctrl+Space** to add a keyframe to the selected layer and **Ctrl+Left/Right** to step
+backward/forward one frame. The Timeline must be open, but does not need focus:
+the shortcuts also work while positioning children in the viewer. These shortcuts
+can be reassigned in the editor's shortcut settings. They do not intercept text
+editing in input fields; adding a keyframe participates in saving and undo/redo.
+Drag the ruler or an empty track area to scrub. Enable **Interpolate** on a pose
+to interpolate toward the next pose. Numbers, vectors, colors, and equal-length
+polygon point lists interpolate; strings, booleans, enums, and content references
+hold until the next pose. Different point counts also hold. A teal connector
+between diamonds marks an interpolated span; no connector means the pose holds.
+The final keyframe has no outgoing span.
+
+Layer order determines how overlapping properties are combined, not drawable
+stacking. Later enabled layers override earlier layers by default. In the
+**Animation blending...** dialog, enable **Blend overlapping values** and set a
+weight on a later layer to blend its overlapping
+values with the composed earlier layers. Discrete values switch to the later
+layer at 50%; properties without an overlap are applied directly. Drawable
+**DrawOrder** can be selected and keyframed like other editable properties.
+Existing single-child clips are migrated when loaded; their old layer-driven
+draw order and automatic pre-keyframe hiding are no longer applied.
+
+The **Animation Control** toolbar group contains the **Start**, **Previous**, **Next**,
+and **Play / Pause** icons, plus **Loop**. **Play / Pause** stays at the right.
+The **Animation Timeline** group contains **Interpolate** and an **Add keyframe** icon.
+Both groups default to the top of the Timeline panel and can be moved using the
+standard toolbar layout controls. Remove keyframes through their context menu or **Delete**.
+The compact, right-aligned status bar contains editable **Frame**, **End**, and **FPS**
+fields without up/down spinner buttons, plus **Zoom**, total frame count, and
+total duration in seconds. Frame zero counts toward the total:
+an End value of 29 means 30 frames, lasting 2.5 seconds at 12 FPS.
+Frame numbering starts at zero; **End** is the inclusive last frame and cannot be
+reduced past an existing marker. **FPS** controls playback speed, and **Zoom**
+controls horizontal scale; scroll horizontally to reach later frames.
+Animation data is stored in the component's **Clip** property, participates in
+project saving and undo/redo, and is emitted into the generated game code. Timeline
+playback controls the viewer independently of runtime autoplay. Closing the Timeline
+pauses its transport and releases viewer time control. Without a focused animation,
+the panel still supports the original session-only marker UI.
+
+At runtime, `AnimationEntity` uses the normal entity child managers.
+Drawables render through the scene's draw stack and inherit the animation entity's
+position, scale, rotation, and origin through normal Entity2d transforms. Timeline
+layers update only their selected, recorded properties; other properties retain
+their normal behavior. **AutoPlay** defaults to true;
+use `Play()`, `Stop()`, `Seek(frame)`, and `Pause` to control playback.
+For hand-written setup, assign a validated `AnimationClip`, create children with
+matching layer target IDs, and call `PrepareAnimation()` after setup. Generated
+components do this automatically, including after placed-instance overrides and
+children are initialized. Clip changes and preparation must run on the
+initialization/render thread so texture and font poses can preload content safely.
+Module-defined pose values may implement `IAnimationInterpolatable`.
+`AnimationEntity` is registered by TypeDBasic2d; the Timeline remains in TypeDCore
+and communicates with animation entities through `IAnimationPlayer`.
+
 ## Logic components
 
 Select Logic when creating a component type in TypeDitor. Logic components derive

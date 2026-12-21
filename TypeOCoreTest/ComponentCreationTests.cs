@@ -823,6 +823,9 @@ public class ComponentCreationTests
         using var graphPanel = new GraphPanel(project, resources);
         initializerType.GetProperty("GraphPanel", BindingFlags.Instance | BindingFlags.NonPublic)
             .SetValue(initializer, graphPanel);
+        using var timelinePanel = new TimelinePanel();
+        initializerType.GetProperty("TimelinePanel", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(initializer, timelinePanel);
 
         void CheckMenu(MenuItem item, string expectedNamespace)
         {
@@ -835,6 +838,10 @@ public class ComponentCreationTests
 
         var init = new InitUIHook(project);
         initializerType.GetMethod("InitUI", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(initializer, new object[] { init });
+        var animationControl = Assert.Single(init.Toolbar.Groups, group => group.Name == "Animation Control");
+        Assert.IsType<Avalonia.Controls.StackPanel>(Assert.Single(animationControl.Items).CreateControl());
+        var animationTimeline = Assert.Single(init.Toolbar.Groups, group => group.Name == "Animation Timeline");
+        Assert.IsType<Avalonia.Controls.StackPanel>(Assert.Single(animationTimeline.Items).CreateControl());
         var projectMenu = Assert.Single(init.Menu.Items, item => item.Name == "_Project");
         CheckMenu(Assert.Single(projectMenu.Items, item => item.Name == "_Create Component"), null);
 

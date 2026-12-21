@@ -56,6 +56,14 @@ namespace TypeOEngine.Typedeaf.Core
                 return (C)content;
             }
 
+            /// <summary>Releases content resources and unregisters the content from this loader's context.</summary>
+            public void UnloadContent(Content content)
+            {
+                ArgumentNullException.ThrowIfNull(content);
+                content.DoCleanup();
+                Context.DestroyObject(content);
+            }
+
             internal C CreateContent<C>(string path) where C : Content
             {
                 if(path != null && !File.Exists(path))

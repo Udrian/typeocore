@@ -1,0 +1,166 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:TypeDCore.ViewModel.Panels"
+             x:Class="TypeDCore.View.Panels.TimelinePanel"
+             Focusable="True"
+             x:DataType="vm:TimelinePanelViewModel">
+    <Grid Margin="8,8,8,2" RowDefinitions="*,Auto" RowSpacing="2">
+        <Grid ColumnDefinitions="200,*,240">
+            <ScrollViewer x:Name="LayersScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <Grid Height="32" ColumnDefinitions="*,Auto" Margin="8,0,4,0">
+                        <TextBlock Text="Layers" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" x:Name="AddLayerButton" Content="+" Click="AddLayer_Click"
+                                IsEnabled="{Binding CanAddLayer}" ToolTip.Tip="Add layer"
+                                AutomationProperties.Name="Add layer" Padding="6,0" MinHeight="0" Height="26"/>
+                    </Grid>
+                    <Grid>
+                        <ListBox x:Name="LayerList" ItemsSource="{Binding Layers}" SelectedItem="{Binding SelectedLayer, Mode=TwoWay}"
+                                 Background="Transparent" Padding="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                            <ListBox.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Add layer" Click="AddLayer_Click"/>
+                                </ContextMenu>
+                            </ListBox.ContextMenu>
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem">
+                                    <Setter Property="Padding" Value="0"/>
+                                    <Setter Property="Margin" Value="0"/>
+                                    <Setter Property="MinHeight" Value="0"/>
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                </Style>
+                            </ListBox.Styles>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:TimelineLayer">
+                                    <Border Height="36" Padding="4,2" Background="Transparent">
+                                        <Border.ContextMenu>
+                                            <ContextMenu Placement="AnchorAndGravity" PlacementAnchor="TopLeft" PlacementGravity="BottomRight"/>
+                                        </Border.ContextMenu>
+                                        <Grid ColumnDefinitions="16,*,Auto,Auto" ColumnSpacing="2">
+                                            <Border x:Name="LayerDragHandle" Background="Transparent" Cursor="SizeAll" PointerPressed="LayerDrag_PointerPressed"
+                                                    ToolTip.Tip="Drag to reorder layer">
+                                                <Path Data="M 3,10 L 11,10 M 3,15 L 11,15 M 3,20 L 11,20"
+                                                      Stroke="{DynamicResource SystemControlForegroundBaseMediumBrush}" StrokeThickness="1"/>
+                                            </Border>
+                                            <TextBox Grid.Column="1" Text="{Binding Name, Mode=TwoWay}" BorderThickness="0"
+                                                     Background="Transparent" MinHeight="0" Padding="4,2"
+                                                     GotFocus="LayerName_GotFocus" ToolTip.Tip="Rename layer"/>
+                                            <Path Grid.Column="2" x:Name="DisabledLayerIcon" Width="16" Height="16" VerticalAlignment="Center"
+                                                  IsVisible="{Binding Disabled}" ToolTip.Tip="Layer disabled"
+                                                  Data="M 8,1 A 7,7 0 1 1 7.99,1 Z M 3,3 L 13,13"
+                                                  Stroke="{DynamicResource SystemControlForegroundBaseMediumBrush}" StrokeThickness="1.5"/>
+                                            <Path Grid.Column="3" x:Name="BlendedLayerIcon" Width="20" Height="16" VerticalAlignment="Center"
+                                                  IsVisible="{Binding Blend}" ToolTip.Tip="Animation blending enabled"
+                                                  Data="M 6,2 A 6,6 0 1 1 5.99,2 Z M 14,2 A 6,6 0 1 1 13.99,2 Z"
+                                                  Stroke="{DynamicResource SystemControlForegroundBaseMediumBrush}" StrokeThickness="1.5"/>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <Border x:Name="LayerDropIndicator" Height="2" VerticalAlignment="Top" IsVisible="False"
+                                Background="{DynamicResource SystemControlForegroundAccentBrush}" IsHitTestVisible="False"/>
+                    </Grid>
+                </StackPanel>
+            </ScrollViewer>
+            <Border Grid.Column="1" BorderThickness="1" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+                <ScrollViewer x:Name="TimelineScroll"
+                              HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                              Background="#28000000">
+                    <Panel x:Name="SurfaceHost" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                </ScrollViewer>
+            </Border>
+            <ScrollViewer Grid.Column="2" x:Name="ChildrenScroll"
+                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                          IsVisible="{Binding IsAnimationBound}">
+                <StackPanel Grid.Column="2" Margin="8,0,0,0" Spacing="4" IsVisible="{Binding IsAnimationBound}">
+                    <Grid Height="32" ColumnDefinitions="*,Auto" Margin="0,0,4,0">
+                        <TextBlock Text="Layer children" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" x:Name="AddChildButton" Content="+" Click="AddTarget_Click"
+                                IsEnabled="{Binding HasSelectedLayer}" ToolTip.Tip="Add child"
+                                AutomationProperties.Name="Add child" Padding="6,0" MinHeight="0" Height="26"/>
+                    </Grid>
+                    <ListBox ItemsSource="{Binding SelectedLayer.Targets}"
+                             SelectedItem="{Binding SelectedLayerTarget, Mode=TwoWay}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                        <ListBox.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="Add to layer" Click="AddTarget_Click" IsEnabled="{Binding HasSelectedLayer}"/>
+                            </ContextMenu>
+                        </ListBox.ContextMenu>
+                        <ListBox.Styles>
+                            <Style Selector="ListBoxItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                            </Style>
+                        </ListBox.Styles>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TimelineLayerTarget">
+                                <Border Background="Transparent" ContextRequested="Child_ContextRequested"
+                                        ToolTip.Tip="{Binding PropertyTooltip}">
+                                    <Border.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="Add to layer" Click="AddTarget_Click"/>
+                                            <MenuItem Header="Remove from layer" Click="RemoveTarget_Click"/>
+                                            <MenuItem Header="Select Properties" Click="SelectProperties_Click"/>
+                                        </ContextMenu>
+                                    </Border.ContextMenu>
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="1" x:Name="CustomPropertiesMarker" Text="*" FontWeight="Bold"
+                                                   IsVisible="{Binding HasCustomPropertySelection}"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+        <Border Grid.Row="1" x:Name="TimelineStatusBar" BorderThickness="0,1,0,0"
+                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" Padding="0,1,0,0">
+            <Border.Styles>
+                <Style Selector="NumericUpDown /template/ TextBox">
+                    <Setter Property="MinHeight" Value="0"/>
+                </Style>
+                <Style Selector="NumericUpDown /template/ ButtonSpinner">
+                    <Setter Property="MinHeight" Value="0"/>
+                </Style>
+            </Border.Styles>
+            <StackPanel x:Name="TimelineStatusContent" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+                <TextBlock Text="Frame" VerticalAlignment="Center" FontSize="11"/>
+                <NumericUpDown x:Name="FrameInput" Value="{Binding CurrentFrame, Mode=TwoWay}"
+                               Minimum="0" Maximum="{Binding EndFrame}" FormatString="0" Increment="1"
+                               ShowButtonSpinner="False" Width="70" Height="20" MinHeight="0" Padding="3,0" FontSize="11"
+                               VerticalAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Frame"/>
+                <TextBlock Text="End" VerticalAlignment="Center" FontSize="11"/>
+                <NumericUpDown x:Name="EndInput" Value="{Binding EndFrame, Mode=TwoWay}"
+                               Minimum="{Binding MinimumEndFrame}" Maximum="36000" FormatString="0" Increment="1"
+                               ShowButtonSpinner="False" Width="70" Height="20" MinHeight="0" Padding="3,0" FontSize="11"
+                               VerticalAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="End"
+                               ToolTip.Tip="Inclusive last frame; cannot precede existing keyframes"/>
+                <TextBlock Text="FPS" VerticalAlignment="Center" FontSize="11"/>
+                <NumericUpDown x:Name="FpsInput" Value="{Binding FramesPerSecond, Mode=TwoWay}"
+                               Minimum="1" Maximum="240" FormatString="0" Increment="1"
+                               ShowButtonSpinner="False" Width="55" Height="20" MinHeight="0" Padding="3,0" FontSize="11"
+                               VerticalAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="FPS"/>
+                <TextBlock x:Name="TimelineStatusText" Text="{Binding TimelineStatus}"
+                           VerticalAlignment="Center" FontSize="11"/>
+                <TextBlock Text="Zoom" VerticalAlignment="Center" FontSize="11"/>
+                <Slider x:Name="ZoomSlider" Value="{Binding PixelsPerFrame, Mode=TwoWay}"
+                        Minimum="2" Maximum="40" Width="140" Height="20" MinHeight="0" VerticalAlignment="Center"
+                        AutomationProperties.Name="Zoom">
+                    <Slider.Resources>
+                        <GridLength x:Key="SliderPreContentMargin">4</GridLength>
+                        <GridLength x:Key="SliderPostContentMargin">4</GridLength>
+                        <x:Double x:Key="SliderHorizontalHeight">20</x:Double>
+                        <x:Double x:Key="SliderHorizontalThumbWidth">12</x:Double>
+                        <x:Double x:Key="SliderHorizontalThumbHeight">12</x:Double>
+                    </Slider.Resources>
+                </Slider>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>
