@@ -1,5 +1,14 @@
 # typeocore
 
+## Content previews
+
+Font content displays sample letters, a pangram, and digits rendered with the
+content file's own font, without installing it. Font tooltips fit the entire sample
+within the available width above the file metadata, without cropping. Texture previews fit within
+400 by 300 pixels without upscaling; tooltips retain original image dimensions
+and DPI. Both types use TypeD's persistent thumbnail cache, invalidated by file
+contents or generator changes, and shared by the Content panel and content picker.
+
 ## Editor timeline
 
 With Basic2d enabled, create an entity type based on **AnimationEntity** (which
