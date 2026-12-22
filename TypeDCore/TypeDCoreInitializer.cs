@@ -1186,6 +1186,9 @@ namespace TypeDCore
             }
 
             var componentType = ComponentModel.GetType(hook.Component);
+            for (var inherited = hook.Component.BaseInheritedComponent; componentType == null && inherited != null;
+                inherited = inherited.BaseInheritedComponent)
+                componentType = ComponentModel.GetType(inherited);
             if(componentType == null)
                 return;
             foreach (var property in componentType.GetProperties())
@@ -1211,7 +1214,7 @@ namespace TypeDCore
                         DeclaringTypeName = property.DeclaringType.FullName,
                         Type = property.PropertyType,
                         Value = typeOPropertyAttribute.DefaultValue ?? GetDefaultValue(componentType, property),
-                        FromComponent = property.DeclaringType.FullName == componentType.FullName ? hook.Component : ComponentProvider.Load(Project, property.DeclaringType.FullName),
+                        FromComponent = property.DeclaringType.FullName == hook.Component.FullName ? hook.Component : ComponentProvider.Load(Project, property.DeclaringType.FullName),
                         ReadOnly = (property.CanWrite && property.GetSetMethod(true).IsPublic) ? false : true
                     });
                 }

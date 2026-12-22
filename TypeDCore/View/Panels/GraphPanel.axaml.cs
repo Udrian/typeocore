@@ -165,7 +165,7 @@ public partial class GraphPanel : UserControl, IDisposable
 
     private void UpdateToolbars()
     {
-        var enabled = !_disposed && _root?.Template?.Code is EventComponentCode && !_root.ReadOnly;
+        var enabled = !_disposed && GraphCanvas.IsEnabled && _root?.Template?.Code is EventComponentCode && !_root.ReadOnly;
         foreach (var toolbar in _toolbars)
             toolbar.IsEnabled = enabled;
     }
@@ -292,6 +292,14 @@ public partial class GraphPanel : UserControl, IDisposable
             return;
         }
         if (_root.ReadOnly) ValidationMessage.Text = "This component is read only.";
+        try { EventGraphModel.ValidateNodeKeys(_root); }
+        catch (InvalidOperationException exception)
+        {
+            ValidationMessage.Text = exception.Message;
+            GraphCanvas.IsEnabled = false;
+            UpdateToolbars();
+            return;
+        }
         try { EventGraphModel.Validate(_root, _project); }
         catch (InvalidOperationException exception) { ValidationMessage.Text = exception.Message + " Remove or repair the connection to regenerate code."; }
         var components = EventGraphModel.Components(_root).ToList();

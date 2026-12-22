@@ -254,6 +254,10 @@ Destroying logic does not destroy its parent's data.
 
 ### Editor event graph
 
+Invalid or duplicate node identifiers are shown as validation errors instead of
+preventing the component from opening. Graph editing stays disabled until the
+identifiers are repaired.
+
 Open **View > Panels > Graph**, then open or focus an Entity, Scene,
 Logic, Drawable, or EntityData component. The graph shows the component, its direct
 children, and accessible descendants of child instances.

@@ -18,6 +18,22 @@ internal sealed record EventGraphInput(string Name, Type EventType, EventInputDe
 /// <summary>Resolves graph nodes and checks connections before generating code.</summary>
 internal static class EventGraphModel
 {
+    public static void ValidateNodeKeys(Component root)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (key, component) in Components(root))
+        {
+            if (!ReferenceEquals(component, root) && (string.IsNullOrWhiteSpace(component.ID) || component.ID.Contains('/')))
+                throw new InvalidOperationException($"Child '{component.Name}' ({component.FullName}) needs a nonempty identifier without '/'.");
+            if (key == EventGraph.GlobalKey || !keys.Add(key))
+                throw new InvalidOperationException($"Component node identifier '{key}' is not unique. Restore unique child identifiers before editing the graph.");
+        }
+        foreach (var node in root.EventGraph.Nodes.Where(node => node.Repeater.HasValue)
+                     .Concat(root.EventGraph.Nodes.Where(node => node.CustomConditionName != null)))
+            if (string.IsNullOrWhiteSpace(node.Key) || node.Key == EventGraph.GlobalKey || !keys.Add(node.Key))
+                throw new InvalidOperationException("Graph-owned nodes must have unique keys that do not conflict with component nodes.");
+    }
+
     public static IEnumerable<(string Key, Component Component)> Components(Component root, string prefix = "")
     {
         yield return (prefix, root);

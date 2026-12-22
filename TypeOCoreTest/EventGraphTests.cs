@@ -27,6 +27,48 @@ namespace TypeOCoreTest;
 [Collection("EditorStaticResources")]
 public class EventGraphTests
 {
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("duplicate", false)]
+    [InlineData("", true)]
+    [InlineData("$global", true)]
+    public Task OpeningSceneWithInvalidNodeKeysShowsValidationInsteadOfCrashing(string key, bool repeater)
+        => AvaloniaTestSession.Run(() =>
+        {
+            var project = ComponentCreationTests.MakeProject();
+            var root = Definition("InvalidIdentifiers", scene: true);
+            if (repeater)
+                root.EventGraph.Nodes.Add(new EventGraphNode { Key = key, Repeater = EventRepeaterKind.PassThrough });
+            else
+            {
+                var child = Definition("ImportedAnimation");
+                WithID(child, key);
+                root.Children.Add(child);
+                if (key == "duplicate")
+                {
+                    var second = Definition("OtherAnimation");
+                    WithID(second, key);
+                    root.Children.Add(second);
+                }
+            }
+            var hooks = (IHookModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.HookModel", true));
+            var selection = Proxy<INodeSelectionModel>((method, _) => method.Name switch
+            {
+                "get_Project" => project, "get_OpenedComponent" => root, _ => null
+            });
+            var resources = Proxy<IResourceModel>((method, _) => method.GetGenericArguments()[0] == typeof(IHookModel)
+                ? hooks : method.GetGenericArguments()[0] == typeof(INodeSelectionModel) ? selection
+                : throw new InvalidOperationException(method.Name));
+            using var panel = new GraphPanel(project, resources);
+            Assert.False(string.IsNullOrWhiteSpace(panel.FindControl<TextBlock>("ValidationMessage").Text));
+            var canvas = panel.FindControl<Canvas>("GraphCanvas");
+            Assert.False(canvas.IsEnabled);
+            Assert.Empty(canvas.Children);
+            Assert.False(panel.CreateToolbarControl().IsEnabled);
+            Assert.All(root.Children, child => Assert.Equal(key, child.ID));
+        });
+
     [Fact]
     public void SavingAddsHandlerStubsOnceAndKeepsDisconnectedImplementationsValid()
     {
