@@ -106,6 +106,31 @@ namespace TypeOEngine.Typedeaf.Core
             else ActivateState(id);
         }
 
+        /// <summary>Activates the selected states without affecting other states.</summary>
+        [TypeOEventHandler]
+        public void ActivateStates(LogicStatesEvent evt) => ApplyStates(evt, ActivateState);
+
+        /// <summary>Deactivates the selected states without affecting other states.</summary>
+        [TypeOEventHandler]
+        public void DeactivateStates(LogicStatesEvent evt) => ApplyStates(evt, DeactivateState);
+
+        /// <summary>Toggles each selected state once without affecting other states.</summary>
+        [TypeOEventHandler]
+        public void ToggleStates(LogicStatesEvent evt) => ApplyStates(evt, ToggleState);
+
+        private void ApplyStates(LogicStatesEvent evt, Action<string> action)
+        {
+            ArgumentNullException.ThrowIfNull(evt);
+            ArgumentNullException.ThrowIfNull(evt.States);
+            var ids = evt.States.Distinct(StringComparer.Ordinal).ToArray();
+            foreach (var id in ids)
+            {
+                ArgumentException.ThrowIfNullOrWhiteSpace(id, nameof(evt.States));
+                GetState(id);
+            }
+            foreach (var id in ids) action(id);
+        }
+
         internal void StartStates()
         {
             foreach (var id in _states.Where(pair => pair.Value.InitiallyActive).Select(pair => pair.Key).ToArray())

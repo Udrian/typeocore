@@ -30,6 +30,7 @@ using TypeDCore.View.Dialogs.Project;
 using TypeDCore.ViewModel.Dialogs.Project;
 using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 
 namespace TypeDCore
 {
@@ -182,6 +183,7 @@ namespace TypeDCore
             Hooks.AddHook<CreateComponentDialogHook>(CreateComponentDialogRequested);
             Hooks.AddHook<AddCustomPropertyDialogHook>(AddCustomPropertyDialogRequested);
             Hooks.AddHook<PropertyContextMenuHook>(PropertyContextMenuRequested);
+            Hooks.AddHook<EventGraphPayloadPropertyHook>(ConfigureLogicStatesPayload);
 
             // Settings
 
@@ -261,6 +263,7 @@ namespace TypeDCore
             Hooks.RemoveHook<CreateComponentDialogHook>(CreateComponentDialogRequested);
             Hooks.RemoveHook<AddCustomPropertyDialogHook>(AddCustomPropertyDialogRequested);
             Hooks.RemoveHook<PropertyContextMenuHook>(PropertyContextMenuRequested);
+            Hooks.RemoveHook<EventGraphPayloadPropertyHook>(ConfigureLogicStatesPayload);
 
             // Settings
 
@@ -289,6 +292,24 @@ namespace TypeDCore
         }
 
         // Events
+        internal void ConfigureLogicStatesPayload(EventGraphPayloadPropertyHook hook)
+        {
+            if (!ReferenceEquals(hook.Project, Project) || hook.EventType != typeof(LogicStatesEvent)
+                || hook.Property.Name != nameof(LogicStatesEvent.States) || hook.Target?.IsBasedOn(typeof(Logic)) != true)
+                return;
+            var states = hook.Target.Children
+                .Where(child => !child.Removed && child.IsBasedOn(typeof(LogicStateDefinition))).ToList();
+            if (states.Any(state => string.IsNullOrWhiteSpace(state.ID))
+                || states.Select(state => state.ID).Distinct(StringComparer.Ordinal).Count() != states.Count)
+                throw new InvalidOperationException("Logic states must have unique, nonempty identifiers.");
+            var labels = states.ToDictionary(state => state.ID, state => string.IsNullOrWhiteSpace(state.Name) ? state.ID : state.Name,
+                StringComparer.Ordinal);
+            foreach (var group in labels.GroupBy(pair => pair.Value, StringComparer.Ordinal).Where(group => group.Count() > 1).ToList())
+                foreach (var pair in group.ToList()) labels[pair.Key] = $"{pair.Value} ({pair.Key})";
+            hook.Property.DynamicOptions = _ => labels.Keys;
+            hook.Property.DynamicOptionLabel = (_, id) => labels.GetValueOrDefault(id, id);
+        }
+
         void CreateComponentDialogRequested(CreateComponentDialogHook hook)
         {
             var baseType = hook.BaseComponent?.RootBaseComponent.FullName;

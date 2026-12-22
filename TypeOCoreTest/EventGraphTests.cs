@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -343,11 +344,33 @@ public class EventGraphTests
                 new EventConnection { Source = "", Signal = "OtherPulse", EventType = typeof(EventSystemTests.Ping).FullName,
                     Target = "logic", Input = "$state:Deactivate:walk" }
             });
+            foreach (var action in new[] { "Activate", "Deactivate", "Toggle" })
+            {
+                var name = action + "Selected";
+                owner.EventGraph.Emitters.Add(new EventGraphPort { Name = name, EventType = typeof(TypeOEvent).FullName });
+                owner.EventGraph.Connections.Add(new EventConnection
+                {
+                    Signal = name, EventType = typeof(TypeOEvent).FullName, Target = "logic", Input = action + "States",
+                    PayloadValues = new() { ["States"] = JsonSerializer.SerializeToElement(new[] { "walk", "jump" }) }
+                });
+            }
+            owner.EventGraph.Emitters.Add(new EventGraphPort { Name = "EmptySelection", EventType = typeof(TypeOEvent).FullName });
+            owner.EventGraph.Connections.Add(new EventConnection
+            {
+                Signal = "EmptySelection", EventType = typeof(TypeOEvent).FullName, Target = "logic", Input = "ToggleStates"
+            });
             var directory = Path.Combine(Path.GetTempPath(), "TypeOLogicStates-" + Guid.NewGuid().ToString("N"));
             var project = ComponentCreationTests.MakeProject();
             typeof(Project).GetProperty(nameof(Project.Location)).SetValue(project, directory);
             var code = new LogicCode(logic);
             typeof(TypeD.Code.Codalyzer).GetProperty("Project").SetValue(code, project);
+            var definition = new TypeD.Models.Data.PropertyDefinitions.StringListPropertyDefinition();
+            var properties = Proxy<IPropertyModel>((method, args) =>
+                method.Name == nameof(IPropertyModel.Get) && (Type)args[0] == typeof(List<string>) ? definition : null);
+            var resources = Proxy<IResourceModel>((_, _) => properties);
+            var resourceProperty = typeof(TypeD.ViewModel.ViewModelBase).GetProperty("ResourceModel");
+            var previousResources = resourceProperty.GetValue(null);
+            resourceProperty.SetValue(null, resources);
             try
             {
                 code.Init();
@@ -412,12 +435,24 @@ public class EventGraphTests
                     instance.Pulse.Emit(new EventSystemTests.Ping());
                     Assert.True(runtime.IsStateActive("walk"));
                     Assert.Equal(2, Count("WalkEnter"));
+                    instance.Events.GetSignal<TypeOEvent>("ActivateSelected").Emit(new TypeOEvent());
+                    Assert.True(runtime.IsStateActive("walk"));
+                    Assert.True(runtime.IsStateActive("jump"));
+                    instance.Events.GetSignal<TypeOEvent>("DeactivateSelected").Emit(new TypeOEvent());
+                    Assert.False(runtime.IsStateActive("walk"));
+                    Assert.False(runtime.IsStateActive("jump"));
+                    instance.Events.GetSignal<TypeOEvent>("ToggleSelected").Emit(new TypeOEvent());
+                    Assert.True(runtime.IsStateActive("walk"));
+                    Assert.True(runtime.IsStateActive("jump"));
+                    instance.Events.GetSignal<TypeOEvent>("EmptySelection").Emit(new TypeOEvent());
+                    Assert.True(runtime.IsStateActive("walk"));
+                    Assert.True(runtime.IsStateActive("jump"));
                     runtime.ToggleState("walk");
                     Assert.False(runtime.IsStateActive("walk"));
-                    Assert.Equal(2, Count("WalkExit"));
+                    Assert.Equal(3, Count("WalkExit"));
                     runtime.ActivateState("walk");
                     instance.Logics.Destroy(runtime);
-                    Assert.Equal(3, Count("WalkExit"));
+                    Assert.Equal(4, Count("WalkExit"));
                     Assert.Throws<InvalidOperationException>(() => runtime.ActivateState("walk"));
                 }
                 finally { engine.Context.Exit(); }
@@ -427,7 +462,11 @@ public class EventGraphTests
                 code.Save();
                 Assert.Contains("State_walk_Enter", File.ReadAllText(code.FilePath()));
             }
-            finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+            finally
+            {
+                resourceProperty.SetValue(null, previousResources);
+                if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+            }
     }
 
     [Fact]

@@ -184,6 +184,51 @@ public class EventSystemTests : IDisposable
     private Node[] Receivers => _log.Select(entry => entry.Receiver).ToArray();
 
     [Fact]
+    public void LogicStateInputs_OperateOnSelectionsOnceAndValidateBeforeChangingStates()
+    {
+        var logic = Create().Logics.Create<SelectableStatesLogic>();
+        LogicStatesEvent Select(params string[] states) => new() { States = states.ToList() };
+        logic.Events.HandleInput("ActivateStates", Select("first", "second"));
+        Assert.True(logic.IsStateActive("first"));
+        Assert.True(logic.IsStateActive("second"));
+        Assert.False(logic.IsStateActive("other"));
+        Assert.Equal(2, logic.EnterCalls);
+        logic.Events.HandleInput("ToggleStates", Select("first", "first"));
+        Assert.False(logic.IsStateActive("first"));
+        Assert.True(logic.IsStateActive("second"));
+        Assert.Equal(1, logic.ExitCalls);
+        logic.Events.HandleInput("DeactivateStates", Select("second", "second"));
+        Assert.False(logic.IsStateActive("second"));
+        Assert.Equal(2, logic.ExitCalls);
+        foreach (var input in new[] { "ActivateStates", "DeactivateStates", "ToggleStates" })
+        {
+            logic.Events.HandleInput(input, Select());
+            Assert.Throws<InvalidOperationException>(() => logic.Events.HandleInput(input, Select("first", "missing")));
+            Assert.False(logic.IsStateActive("first"));
+        }
+        Assert.Equal(2, logic.EnterCalls);
+        Assert.Equal(2, logic.ExitCalls);
+        Assert.Throws<ArgumentNullException>(() => logic.ActivateStates(new LogicStatesEvent { States = null }));
+        Assert.Throws<ArgumentException>(() => logic.ToggleStates(Select("")));
+        logic.Events.HandleInput("ActivateStates", Select("first"));
+        logic.LogicManager.Destroy(logic);
+        Assert.False(logic.IsStateActive("first"));
+        Assert.Throws<InvalidOperationException>(() => logic.ActivateStates(Select("first")));
+    }
+
+    public sealed class SelectableStatesLogic : Logic
+    {
+        public int EnterCalls, ExitCalls;
+        protected override void Initialize()
+        {
+            foreach (var id in new[] { "first", "second", "other" })
+                DefineState(id, false, () => EnterCalls++, _ => { }, () => ExitCalls++);
+        }
+        protected override void Cleanup() { }
+        public override void Update(double dt) { }
+    }
+
+    [Fact]
     public void DefaultInputsFollowDrawableAndUpdatableContractsAndAcceptAnySignal()
     {
         var sender = Create();

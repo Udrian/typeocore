@@ -153,12 +153,16 @@ public class EventGraphPayloadTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task PayloadConnectors_EditPerConnectionSupportUndoAndRespectReadOnly(bool usePicker)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task PayloadConnectors_EditPerConnectionSupportUndoAndRespectReadOnly(bool usePicker, bool useLabels)
     {
         await AvaloniaTestSession.Run(() =>
         {
+            var labels = new[] { "Run", "Jump", "Disabled", "default" }
+                .ToDictionary(value => value, value => value + " state", StringComparer.Ordinal);
+            string Label(string value) => useLabels ? labels.GetValueOrDefault(value, value) : value;
             Application.Current.Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
             var project = ComponentCreationTests.MakeProject();
             var root = Definition();
@@ -182,7 +186,10 @@ public class EventGraphPayloadTests
                     Assert.Same(root, hook.Target);
                     Assert.Equal(typeof(GraphPayloadEvent), hook.EventType);
                     if (hook.Property.Name == "Layers")
+                    {
                         hook.Property.DynamicOptions = _ => new[] { "Run", "Jump", "Disabled", "Run" };
+                        if (useLabels) hook.Property.DynamicOptionLabel = (_, value) => Label(value);
+                    }
                 });
             var history = (ICommandHistoryModel)Activator.CreateInstance(assembly.GetType("TypeD.Models.CommandHistoryModel", true));
             var saved = "";
@@ -255,6 +262,8 @@ public class EventGraphPayloadTests
                 if (usePicker)
                 {
                     var picker = Find<AutoCompleteBox>(flyout, "StringListPicker");
+                    if (useLabels)
+                        Assert.Equal("", Assert.IsType<TextBlock>(picker.ItemTemplate.Build(null)).Text);
                     var remove = ((Control)flyout.Content).GetVisualDescendants().OfType<Button>()
                         .Single(button => button.Name == "RemoveStringListItem" && Equals(button.Tag, "default"));
                     remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -272,13 +281,15 @@ public class EventGraphPayloadTests
                     Layout();
                     Click(flyout, "AddStringListItem");
                     Assert.DoesNotContain("Run", picker.ItemsSource.Cast<string>());
-                    picker.Text = "Run";
+                    Assert.Contains(Find<StackPanel>(flyout, "SelectedStringListItems").GetVisualDescendants().OfType<TextBlock>(),
+                        block => block.Text == Label("Run"));
+                    picker.Text = Label("Run");
                     Layout();
                     Assert.False(Find<Button>(flyout, "AddStringListItem").IsEnabled);
                     picker.Text = "missing";
                     Layout();
                     Assert.False(Find<Button>(flyout, "AddStringListItem").IsEnabled);
-                    picker.Text = "Jump";
+                    picker.Text = Label("Jump");
                     Layout();
                     picker.Focus();
                     window.KeyPress(Key.Enter, RawInputModifiers.None, default, null);
@@ -289,7 +300,7 @@ public class EventGraphPayloadTests
                     remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Layout();
                     Assert.Contains("Jump", picker.ItemsSource.Cast<string>());
-                    picker.Text = "Jump";
+                    picker.Text = Label("Jump");
                     Layout();
                     Click(flyout, "AddStringListItem");
                 }
@@ -357,6 +368,51 @@ public class EventGraphPayloadTests
                 typeof(ViewModelBase).GetProperty(nameof(ViewModelBase.ResourceModel)).SetValue(null, previous);
             }
         });
+    }
+
+    [Fact]
+    public void LogicStatePayloadChoices_IncludePrivateChildrenUseIdsAndDisambiguateNames()
+    {
+        var logic = new Component { BaseInheritedComponent = CoreComponent.LogicComponent() };
+        Component State(string id, string name, bool removed = false)
+        {
+            var state = new Component { BaseInheritedComponent = CoreComponent.LogicStateComponent(), Removed = removed };
+            state.Properties.Add(new Property { Name = "ID", Value = id, Type = typeof(string) });
+            state.Properties.Add(new Property { Name = "Name", Value = name, Type = typeof(string) });
+            logic.Children.Add(state);
+            return state;
+        }
+        var first = State("first-id", "Walk");
+        State("second-id", "Walk");
+        var jump = State("jump-id", "Jump");
+        State("removed-id", "Removed", true);
+        logic.Children.Add(new Component { BaseInheritedComponent = CoreComponent.EntityComponent() });
+        var initializerType = typeof(CoreComponent).Assembly.GetType("TypeDCore.TypeDCoreInitializer", true);
+        var initializer = Activator.CreateInstance(initializerType);
+        void Configure(EventGraphPayloadPropertyHook payload) =>
+            initializerType.GetMethod("ConfigureLogicStatesPayload", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(initializer, new object[] { payload });
+        EventGraphPayloadPropertyHook Open() => new()
+        {
+            Target = logic, EventType = typeof(LogicStatesEvent),
+            Property = new Property { Name = "States", Type = typeof(List<string>), Value = new List<string>() }
+        };
+        var hook = Open();
+        Configure(hook);
+        Assert.False(first.Public);
+        Assert.Equal(new[] { "first-id", "second-id", "jump-id" }, hook.Property.DynamicOptions(null));
+        Assert.Equal("Walk (first-id)", hook.Property.DynamicOptionLabel(null, "first-id"));
+        Assert.Equal("Walk (second-id)", hook.Property.DynamicOptionLabel(null, "second-id"));
+        Assert.Equal("Jump", hook.Property.DynamicOptionLabel(null, "jump-id"));
+        jump.Properties.Single(property => property.Name == "Name").Value = "Leap";
+        hook = Open();
+        Configure(hook);
+        Assert.Equal("Leap", hook.Property.DynamicOptionLabel(null, "jump-id"));
+        Assert.Equal("missing-id", hook.Property.DynamicOptionLabel(null, "missing-id"));
+        jump.Removed = true;
+        hook = Open();
+        Configure(hook);
+        Assert.DoesNotContain("jump-id", hook.Property.DynamicOptions(null));
     }
 
     private static IPropertyModel Properties()

@@ -122,12 +122,23 @@ active-state updates. It does not fire
 on frames where the Logic was already paused.
 
 In the Logic's Graph, wire events (including existing event repeaters) to a
-state's **Activate**, **Deactivate**, or **Toggle** input. State transitions are
-not automatically exposed on containing Logic nodes. Add a named event handler
-to the Logic instead and implement the desired transition in its user code.
+state's **Activate**, **Deactivate**, or **Toggle** input.
+Logic nodes also expose **ActivateStates**, **DeactivateStates**, and
+**ToggleStates**, accepting a `LogicStatesEvent` payload. Connect any trigger,
+open its payload diamond, and select state children in **States** using the
+searchable picker. Add with **+** or Enter and remove with **X**, just as for
+animation layers. All state children are offered, including non-public states;
+removed states are excluded. The picker displays names but saves stable child
+IDs, so renaming a state keeps existing selections valid. Duplicate names are
+disambiguated with their IDs.
+An empty selection does nothing, and unselected states remain unchanged.
+Duplicate selected IDs are processed once; unknown or empty IDs reject the
+selection before any transition is applied.
 Previously wired state-transition connections remain supported.
 The same transitions are available in code through `ActivateState`,
 `DeactivateState`, and `ToggleState`, using the state's ID.
+Bulk operations are available through `ActivateStates`, `DeactivateStates`,
+and `ToggleStates` with `new LogicStatesEvent { States = new() { stateId } }`.
 
 In any supported component Graph (Entity, Scene, Logic, Drawable or EntityData),
 use **Add condition repeater** to create and name a condition node.
@@ -272,6 +283,10 @@ children, and accessible descendants of child instances.
   Modules can customize payload fields through `EventGraphPayloadPropertyHook`,
   including `Property.DynamicOptions` for a searchable string-list picker scoped
   to the receiving component.
+  Keyboard and mouse input payloads also expose editable **Key** and **Button**
+  enum fields when used as Graph input payloads. Runtime notification references
+  such as `ChildAddedEvent.Parent/Child`, `ChildRemovedEvent.Parent/Child`, and
+  `SceneChangedEvent.From/To` remain read-only and are forwarded unchanged.
 - Right-click a component node and choose **Add event handler...** or
   **Add event emitter...**. Select any available `TypeOEvent` payload type and
   enter a unique C# member name. On child nodes this edits the reusable component
