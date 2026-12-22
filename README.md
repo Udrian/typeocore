@@ -245,9 +245,33 @@ children, and accessible descendants of child instances.
 - Attributed input handlers appear on the left of component nodes, alongside
   outputs on the right. Drag an output to a named input to invoke that target's
   method. Parameterless inputs accept any payload; typed inputs accept their
-  payload type and derived types. Incompatible connections are rejected.
+  payload type and derived types. Inputs with configurable payload properties
+  also accept unrelated trigger events, constructing their own payload.
   Right-click an input to disconnect its incoming connections. Connected-only
   mode filters both inputs and outputs.
+- Mark editable properties of an input's `TypeOEvent` payload with
+  `[TypeOProperty]`. Use a concrete, public payload class with a public
+  parameterless constructor and public writable properties. Their property
+  definitions must be registered, just as for component properties.
+  Each incoming connection gets a diamond payload connector on the left of the
+  target node, on its own connection line. Click it to open the grouped property
+  popup, edit the payload values directly, and press **Apply**.
+  String lists default to one item per line unless a module supplies selectable
+  options. **Cancel** discards the draft, and
+  **Reset to defaults** restores the payload's constructor defaults before applying.
+  Configured connectors turn gold. Payload values are saved per connection and
+  support undo/redo; read-only and inherited connections can be inspected but
+  not edited. Each trigger creates a fresh input payload from its constructor
+  defaults and applies the graph's saved values, even when the triggering event
+  has the same payload type. The original event is never modified, and its sender
+  and local/global scope are preserved. Connections without saved values use
+  the payload defaults; inputs without configurable properties still forward
+  their incoming events.
+  For example, connect **Global > GameStarted** to an AnimationEntity's **Play**,
+  open its payload connector, and set **Layers**, **StartFrame**, and **Loop**.
+  Modules can customize payload fields through `EventGraphPayloadPropertyHook`,
+  including `Property.DynamicOptions` for a searchable string-list picker scoped
+  to the receiving component.
 - Right-click a component node and choose **Add event handler...** or
   **Add event emitter...**. Select any available `TypeOEvent` payload type and
   enter a unique C# member name. On child nodes this edits the reusable component

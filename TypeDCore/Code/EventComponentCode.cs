@@ -175,6 +175,7 @@ public abstract partial class EventComponentCode : ComponentTypeCode
                 ? (connection.Target.Contains('/') ? connection.Target.Substring(0, connection.Target.LastIndexOf('/')) : "")
                 : connection.Target;
             var target = targetIsRepeater ? repeaterTarget : targetIsCondition ? conditionTarget : Reference(stateParent);
+            var signal = EventGraphModel.ResolveSignal(Component, connection, Project);
             var call = targetIsRepeater
                 ? $"{target}.AcceptEvent({Literal(connection.Input)}, e);"
                 : targetIsCondition
@@ -186,8 +187,18 @@ public abstract partial class EventComponentCode : ComponentTypeCode
                     : connection.Target == EventGraph.SelfKey
                         ? $"{connection.Handler}(e);"
                         : $"{connection.Handler}({target}, e);";
+            if (input?.EventType != null && !targetIsRepeater && !targetIsCondition && input.StateId == null
+                && EventGraphPayload.CanConfigure(input.EventType))
+            {
+                var payloadType = EventGraphModel.PayloadTypeName(input.EventType.FullName);
+                var properties = TypeD.ViewModel.ViewModelBase.ResourceModel?.Get<TypeD.Models.Interfaces.IPropertyModel>();
+                var available = EventGraphPayload.Properties(input.EventType).ToDictionary(property => property.Name, StringComparer.Ordinal);
+                var assignments = connection.PayloadValues == null ? "" : string.Join(" ", connection.PayloadValues.Select(pair =>
+                    $"eventPayload.@{pair.Key} = {GetValueCode(available[pair.Key].PropertyType, EventGraphPayload.ReadValue(available[pair.Key], pair.Value, properties))};"));
+                call = $"var eventPayload = global::TypeOEngine.Typedeaf.Core.Engine.Events.TypeOEvent.CreateInputPayload<{payloadType}>(e); " +
+                    $"{assignments} {target}.Events.HandleInput({Literal(connection.Input)}, eventPayload);";
+            }
             var eventType = EventGraphModel.PayloadTypeName(connection.EventType);
-            var signal = EventGraphModel.ResolveSignal(Component, connection, Project);
             var signalName = Literal(signal.Name);
             var alias = connection.SourceAlias ?? Component.EventGraph.GetNode(connection.Source)?.SignalAliases?
                 .GetValueOrDefault(EventGraphModel.SignalKey(signal));

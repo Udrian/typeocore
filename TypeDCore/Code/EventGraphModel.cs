@@ -209,8 +209,11 @@ internal static class EventGraphModel
     public static void ResolveInput(Component root, EventConnection connection, Type eventType, Project project = null)
     {
         var input = ConnectionInput(root, connection, project);
-        if (input.EventType != null && !input.EventType.IsAssignableFrom(eventType))
+        if (input.EventType != null && !input.EventType.IsAssignableFrom(eventType) && !EventGraphPayload.CanConfigure(input.EventType))
             throw new InvalidOperationException($"Event input '{connection.Input}' on '{connection.Target}' does not accept '{eventType.FullName}'.");
+        if (connection.PayloadValues?.Count > 0)
+            EventGraphPayload.Validate(input.EventType, connection.PayloadValues,
+                TypeD.ViewModel.ViewModelBase.ResourceModel?.Get<TypeD.Models.Interfaces.IPropertyModel>());
     }
 
     public static Type RepeaterEventType(Component root, string key)
@@ -269,6 +272,8 @@ internal static class EventGraphModel
                 throw new InvalidOperationException($"Event handler '{connection.Handler}' must be a unique C# identifier.");
             if (connection.Input != null && connection.Handler != null)
                 throw new InvalidOperationException("An event connection must target either a named input or a generated handler, not both.");
+            if (connection.Input == null && connection.PayloadValues?.Count > 0)
+                throw new InvalidOperationException("Payload properties can only be configured on named event inputs.");
             if (targetRepeater == null && targetCondition == null && FindComponent(root, connection.Target) == null)
                 throw new InvalidOperationException($"Event target '{connection.Target}' no longer exists.");
             if (connection.Source != EventGraph.GlobalKey && FindRepeater(root, connection.Source) == null &&

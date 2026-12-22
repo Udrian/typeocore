@@ -44,6 +44,8 @@ public partial class GraphPanel : UserControl, IDisposable
     private readonly Dictionary<(string Key, string Event), Point> _outputs = new();
     private readonly Dictionary<(string Key, string Input), Point> _inputs = new();
     private readonly Dictionary<EventConnection, Point> _handlerInputs = new();
+    private readonly Dictionary<EventConnection, Point> _payloadInputs = new();
+    private Flyout _payloadFlyout;
     private readonly List<EventConnection> _inheritedConnections = new();
     private readonly List<Path> _lines = new();
     private readonly List<Border> _hiddenMarkers = new();
@@ -117,6 +119,7 @@ public partial class GraphPanel : UserControl, IDisposable
         UpdateToolbars();
         _toolbars.Clear();
         _componentMenu?.Close();
+        _payloadFlyout?.Hide();
         _camera.Changed -= UpdateCamera;
         _hooks.RemoveHook<OpenComponentHook>(Opened);
         _hooks.RemoveHook<ComponentFocusHook>(Focused);
@@ -258,6 +261,8 @@ public partial class GraphPanel : UserControl, IDisposable
     private void Refresh()
     {
         _componentMenu?.Close();
+        _payloadFlyout?.Hide();
+        _payloadFlyout = null;
         _pending = null;
         _dragKey = null;
         _dragMarkerKey = null;
@@ -272,6 +277,7 @@ public partial class GraphPanel : UserControl, IDisposable
         _outputs.Clear();
         _inputs.Clear();
         _handlerInputs.Clear();
+        _payloadInputs.Clear();
         _inheritedConnections.Clear();
         _lines.Clear();
         _hiddenMarkers.Clear();
@@ -311,7 +317,7 @@ public partial class GraphPanel : UserControl, IDisposable
         var ports = nodes.ToDictionary(node => node.Key, node => VisibleSignals(node.Key));
         var inputs = nodes.ToDictionary(node => node.Key, node => VisibleInputs(node.Key));
         var rowHeight = Math.Max(250, 120 + 28 * nodes.Max(node => Math.Max(ports[node.Key].Count,
-            inputs[node.Key].Count + HandlerConnections(node.Key).Count)));
+            inputs[node.Key].Count + HandlerConnections(node.Key).Count + PayloadConnectionCount(node.Key, inputs[node.Key]))));
         for (var index = 0; index < nodes.Count; index++)
         {
             var node = nodes[index];
@@ -929,7 +935,8 @@ public partial class GraphPanel : UserControl, IDisposable
         var handlers = HandlerConnections(node.Key);
         var hasPorts = node.Component != null || node.Repeater.HasValue || node.CustomCondition;
         var width = Math.Max(MinNodeWidth, stored?.Width ?? NodeWidth);
-        var minimumHeight = 66 + 28 * Math.Max(events.Count, inputs.Count + handlers.Count) + ResizeGripSize;
+        var minimumHeight = 66 + 28 * Math.Max(events.Count,
+            inputs.Count + handlers.Count + PayloadConnectionCount(node.Key, inputs)) + ResizeGripSize;
         var height = Math.Max(minimumHeight, stored?.Height ?? minimumHeight);
         var body = new StackPanel();
         var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 4 };
@@ -1132,6 +1139,7 @@ public partial class GraphPanel : UserControl, IDisposable
         rows.Children.Add(inputPorts);
         Grid.SetColumn(outputPorts, hasPorts ? 1 : 0);
         rows.Children.Add(outputPorts);
+        var inputRow = 0;
         for (var index = 0; index < inputs.Count; index++)
         {
             var input = inputs[index];
@@ -1143,7 +1151,7 @@ public partial class GraphPanel : UserControl, IDisposable
                 Background = Brushes.Transparent, TextTrimming = TextTrimming.CharacterEllipsis
             };
             ToolTip.SetTip(port, (input.Label ?? input.Name) + ": " + (input.EventType?.FullName ?? "Accepts any event payload"));
-            _inputs[(node.Key, input.Name)] = position + new Vector(0, 78 + index * 28);
+            _inputs[(node.Key, input.Name)] = position + new Vector(0, 78 + inputRow++ * 28);
             var remove = new MenuItem
             {
                 Header = "Disconnect input", IsEnabled = !_root.ReadOnly &&
@@ -1159,6 +1167,12 @@ public partial class GraphPanel : UserControl, IDisposable
                 ToolTip.SetTip(remove, "Inherited connections are read-only; only connections owned by this graph can be disconnected.");
             port.ContextMenu = CreateContextMenu(port, remove);
             inputPorts.Children.Add(port);
+            if (EventGraphPayload.CanConfigure(input.EventType))
+                foreach (var connection in AllConnections().Where(edge => edge.Target == node.Key && edge.Input == input.Name))
+                {
+                    _payloadInputs[connection] = position + new Vector(0, 78 + inputRow++ * 28);
+                    inputPorts.Children.Add(CreatePayloadConnector(connection, input));
+                }
         }
         for (var index = 0; index < handlers.Count; index++)
         {
@@ -1171,7 +1185,7 @@ public partial class GraphPanel : UserControl, IDisposable
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             ToolTip.SetTip(port, inherited ? handler.Handler + " (inherited connection; read-only)" : handler.Handler);
-            _handlerInputs[handler] = position + new Vector(0, 78 + (inputs.Count + index) * 28);
+            _handlerInputs[handler] = position + new Vector(0, 78 + (inputRow + index) * 28);
             var remove = new MenuItem { Header = "Disconnect handler", IsEnabled = !_root.ReadOnly && !inherited };
             remove.Click += (_, _) =>
             {
@@ -1760,6 +1774,7 @@ public partial class GraphPanel : UserControl, IDisposable
         Canvas.SetTop(box, Canvas.GetTop(box) + shift.Y);
         foreach (var input in _inputs.Keys.Where(input => input.Key == key).ToList()) _inputs[input] += shift;
         foreach (var edge in _handlerInputs.Keys.Where(edge => edge.Target == key).ToList()) _handlerInputs[edge] += shift;
+        foreach (var edge in _payloadInputs.Keys.Where(edge => edge.Target == key).ToList()) _payloadInputs[edge] += shift;
         foreach (var output in _outputs.Keys.Where(output => output.Key == key).ToList()) _outputs[output] += shift;
     }
 
@@ -2010,7 +2025,7 @@ public partial class GraphPanel : UserControl, IDisposable
                 continue;
             if (!hiddenTarget && !(edge.Input == null
                     ? _handlerInputs.TryGetValue(edge, out end)
-                    : _inputs.TryGetValue((edge.Target, edge.Input), out end)))
+                    : _payloadInputs.TryGetValue(edge, out end) || _inputs.TryGetValue((edge.Target, edge.Input), out end)))
                 continue;
             var sourceOwner = hiddenSource ? VisibleAncestor(edge.Source) : edge.Source;
             var targetOwner = hiddenTarget ? VisibleAncestor(edge.Target) : edge.Target;
