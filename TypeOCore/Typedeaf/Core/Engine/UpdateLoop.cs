@@ -23,7 +23,7 @@ namespace TypeOEngine.Typedeaf.Core
                 {
                     //if(entity.WillBeDeleted) continue; //TODO: Look over this
 
-                    if(!updatable.Pause)
+                    if(!updatable.Pause && (updatable is not TypeOObject obj || obj.Initialized))
                     {
                         updatable.Update(dt);
                         if (updatable is Logic logic)

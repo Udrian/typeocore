@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using TypeD.Code;
 using TypeD.Models.Data;
 using TypeDCore.Components;
+using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 
 namespace TypeDCore.Code;
 
@@ -119,7 +120,11 @@ public abstract partial class EventComponentCode : ComponentTypeCode
             var type = "global::" + component.FullName;
             var id = Literal(component.ID);
             var path = $"(({parentReference} as global::TypeOEngine.Typedeaf.Core.Engine.Interfaces.IHasParent)?.FullParentPath ?? \"\") + {parentReference}.ID + \"/\" + {id}";
-            var lookup = component.RootBaseComponent.FullName switch
+            var template = component.Template ?? component.RootBaseComponent.Template;
+            var lookup = template?.SupportsInstanceCreation == true
+                ? template.GetInstanceLookupCode(component, parentReference, path)
+                    ?? throw new InvalidOperationException($"Event component '{component.FullName}' has no instance lookup code.")
+                : component.RootBaseComponent.FullName switch
             {
                 "TypeOEngine.Typedeaf.Core.Engine.DrawStack" => $"{parentReference}.GetDrawStack({id})",
                 "TypeOEngine.Typedeaf.Core.Entities.EntityData" => $"{parentReference}.GetData<{type}>()",

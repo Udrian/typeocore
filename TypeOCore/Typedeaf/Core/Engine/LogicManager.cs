@@ -58,6 +58,7 @@ namespace TypeOEngine.Typedeaf.Core
             {
                 foreach (var logic in Logics.ToList())
                     Destroy(logic);
+                UpdateLoop?.Pop(this);
             }
 
             /// <summary>
@@ -73,8 +74,7 @@ namespace TypeOEngine.Typedeaf.Core
             /// <param name="id">An optional stable identifier for the logic.</param>
             public L Create<L>(LogicOption<L> option = null, bool pushToUpdateLoop = true, string id = null) where L : Logic, new()
             {
-                var logic = Context.CreateLogic<L>(Parent, pushToUpdateLoop ? UpdateLoop : null, option, id);
-                logic.LogicManager = this;
+                var logic = Context.CreateLogic<L>(Parent, pushToUpdateLoop ? UpdateLoop : null, option, id, this);
                 Logics.Add(logic);
                 logic.StartStates();
                 return logic;
@@ -86,8 +86,7 @@ namespace TypeOEngine.Typedeaf.Core
             /// <param name="pushToUpdateLoop">Whether to register the logic for updates.</param>
             public Logic Create(Type type, string id = null, bool pushToUpdateLoop = true)
             {
-                var logic = Context.CreateLogic(type, Parent, pushToUpdateLoop ? UpdateLoop : null, id);
-                logic.LogicManager = this;
+                var logic = Context.CreateLogic(type, Parent, pushToUpdateLoop ? UpdateLoop : null, id, this);
                 Logics.Add(logic);
                 logic.StartStates();
                 return logic;

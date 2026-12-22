@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using System.Collections.Concurrent;
 using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine.Events;
+using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Engine.Hardwares;
 using TypeOEngine.Typedeaf.Core.Engine.Hardwares.Interfaces;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics;
@@ -43,6 +44,9 @@ namespace TypeOEngine.Typedeaf.Core
             private Dictionary<string, TypeOObject> IDToTypeOObjectMap { get; set; }
             private readonly ConcurrentDictionary<Type, (PropertyInfo Property, TypeOInjectAttribute Attribute)[]> InjectionProperties = new();
             private readonly ConcurrentDictionary<Type, PropertyInfo[]> DataProperties = new();
+            private readonly Dictionary<Type, Func<TypeOObject, TypeOObject>> InjectionFactories = new();
+            private readonly Dictionary<TypeOObject, Dictionary<Type, TypeOObject>> OwnedInjections = new(ReferenceEqualityComparer.Instance);
+            private readonly HashSet<(TypeOObject Owner, Type Type)> CreatingInjections = new();
             /// <summary>Gets the logger used by this context.</summary>
             public Logger Logger { get; internal set; }
             /// <summary>Gets the event manager that sends global and local events between this context's objects.</summary>
@@ -74,6 +78,72 @@ namespace TypeOEngine.Typedeaf.Core
                 Services = new Dictionary<Type, Dictionary<string, Service>>();
                 ContentBinding = new Dictionary<Type, Type>();
                 IDToTypeOObjectMap = new Dictionary<string, TypeOObject>();
+            }
+
+            /// <summary>Registers a factory for an owner-scoped injectable object.</summary>
+            public void RegisterInjection<T>(Func<TypeOObject, T> factory) where T : TypeOObject
+            {
+                ArgumentNullException.ThrowIfNull(factory);
+                InjectionFactories.Add(typeof(T), owner => factory(owner));
+            }
+
+            /// <summary>Gets or creates an injectable object owned by the specified object.</summary>
+            public T GetOrCreateInjection<T>(TypeOObject owner) where T : TypeOObject =>
+                (T)GetOrCreateInjection(typeof(T), owner);
+
+            /// <summary>Gets an existing owner-scoped injectable object, or null.</summary>
+            public T GetInjection<T>(TypeOObject owner) where T : TypeOObject =>
+                OwnedInjections.TryGetValue(owner, out var values) && values.TryGetValue(typeof(T), out var value) ? (T)value : null;
+
+            private TypeOObject GetOrCreateInjection(Type type, TypeOObject owner)
+            {
+                ArgumentNullException.ThrowIfNull(owner);
+                if (!ReferenceEquals(owner.OwningContext, this) || owner.IsCleaningUp)
+                    throw new InvalidOperationException("The injection owner must belong to this context and not be cleaning up.");
+                if (OwnedInjections.TryGetValue(owner, out var values) && values.TryGetValue(type, out var existing))
+                    return existing;
+                if (!InjectionFactories.TryGetValue(type, out var factory))
+                    throw new InvalidOperationException($"No injection factory is registered for '{type.FullName}'.");
+                if (!CreatingInjections.Add((owner, type)))
+                    throw new InvalidOperationException($"Circular injection of '{type.FullName}'.");
+                try
+                {
+                    var created = factory(owner) ?? throw new InvalidOperationException($"The injection factory for '{type.FullName}' returned null.");
+                    if (created.Initialized || created.OwningContext != null)
+                        throw new InvalidOperationException("An injection factory must return a new, unowned object.");
+                    try
+                    {
+                        InitializeObject(created, owner);
+                        if (owner.IsCleaningUp || !ReferenceEquals(owner.OwningContext, this))
+                            throw new InvalidOperationException("The injection owner was destroyed during initialization.");
+                    }
+                    catch
+                    {
+                        if (created.Initialized) CleanupObject(created);
+                        else DestroyObject(created);
+                        throw;
+                    }
+                    if (!OwnedInjections.TryGetValue(owner, out values))
+                    {
+                        values = new Dictionary<Type, TypeOObject>();
+                        OwnedInjections.Add(owner, values);
+                        owner.CleaningUp += CleanupInjections;
+                    }
+                    values.Add(type, created);
+                    return created;
+                }
+                finally
+                {
+                    CreatingInjections.Remove((owner, type));
+                }
+            }
+
+            private void CleanupInjections(TypeOObject owner)
+            {
+                if (!OwnedInjections.Remove(owner, out var values)) return;
+                owner.CleaningUp -= CleanupInjections;
+                foreach (var value in values.Values)
+                    CleanupObject(value);
             }
 
             internal Entity CreateEntity(Type type, EntityList parentList, bool pushToUpdateLoop = true, bool pushToDrawStack = true, string id = null, DrawStack drawStack = null)
@@ -500,23 +570,44 @@ namespace TypeOEngine.Typedeaf.Core
             }
 
             /// <summary>Injects context dependencies, registers, and initializes a TypeO object.</summary>
-            public void InitializeObject(TypeOObject obj, TypeOObject from = null)
+            public void InitializeObject(TypeOObject obj, TypeOObject from = null) =>
+                InitializeObject(obj, from, null);
+
+            /// <summary>Initializes an object with a specified hierarchical identifier.</summary>
+            public void InitializeObject(TypeOObject obj, TypeOObject from, string id)
             {
                 if (obj.Initialized)
                     throw new InvalidOperationException($"Object '{obj.GetType().FullName}' is already initialized.");
 
-                InjectDependencies(obj, from, dataPhase: false);
+                if (id != null) obj.ID = id;
+                if (string.IsNullOrEmpty(obj.ID))
+                    obj.ID = Guid.NewGuid().ToString();
+                obj.IsCleaningUp = false;
+                obj.OwningContext = this;
+                try
+                {
+                    InjectDependencies(obj, from, dataPhase: false);
+                }
+                catch
+                {
+                    CleanupInjections(obj);
+                    throw;
+                }
 
                 Logger.Log(LogLevel.Debug, $"Initializing obj '{obj.GetType().FullName}'" + (from != null ? $" from '{from.GetType().FullName}'" : ""));
 
-                if (string.IsNullOrEmpty(obj.ID))
-                {
-                    obj.ID = Guid.NewGuid().ToString();
-                }
                 IDToTypeOObjectMap.Add((obj is IHasParent parent ? parent.FullParentPath : string.Empty) + obj.ID, obj);
                 Events.Attach(obj);
 
-                InjectDependencies(obj, from, dataPhase: true);
+                try
+                {
+                    InjectDependencies(obj, from, dataPhase: true);
+                }
+                catch
+                {
+                    CleanupInjections(obj);
+                    throw;
+                }
 
                 if (obj is IHasEntities hasEntities)
                 {
@@ -540,10 +631,21 @@ namespace TypeOEngine.Typedeaf.Core
                 DestroyObject(obj, new HashSet<TypeOObject>(ReferenceEqualityComparer.Instance));
             }
 
+            /// <summary>Cleans up and unregisters an initialized object owned by this context.</summary>
+            public void CleanupObject(TypeOObject obj)
+            {
+                ArgumentNullException.ThrowIfNull(obj);
+                if (!ReferenceEquals(obj.OwningContext, this) || !obj.Initialized)
+                    throw new InvalidOperationException("The object is not initialized in this context.");
+                obj.DoCleanup();
+                DestroyObject(obj);
+            }
+
             private void DestroyObject(TypeOObject obj, HashSet<TypeOObject> visited)
             {
                 if (!visited.Add(obj))
                     return;
+                obj.NotifyCleaningUp();
                 var key = (obj is IHasParent parent ? parent.FullParentPath : string.Empty) + obj.ID;
                 if (obj is EntityData && obj.Initialized)
                 {
@@ -572,6 +674,8 @@ namespace TypeOEngine.Typedeaf.Core
                 if (IDToTypeOObjectMap.TryGetValue(key, out var registered) && ReferenceEquals(registered, obj))
                     IDToTypeOObjectMap.Remove(key);
                 Events.Detach(obj);
+                if (ReferenceEquals(obj.OwningContext, this))
+                    obj.OwningContext = null;
                 if (obj is EntityData ownedData && ownedData.Parent is Entity owner)
                     owner.ForgetData(ownedData);
             }
@@ -589,6 +693,11 @@ namespace TypeOEngine.Typedeaf.Core
                     object value;
                     if (type == typeof(Context))
                         value = this;
+                    else if (type == typeof(ContentLoader))
+                    {
+                        Game.InitializeContentLoader(this);
+                        value = Game.ContentLoader;
+                    }
                     else if (typeof(Game).IsAssignableFrom(type))
                         value = Game;
                     else if (typeof(Scene).IsAssignableFrom(type))
@@ -611,6 +720,8 @@ namespace TypeOEngine.Typedeaf.Core
                     {
                         value = ResolveEntityData(obj, from ?? (obj as IHasParent)?.Parent, property);
                     }
+                    else if (InjectionFactories.ContainsKey(type))
+                        value = GetOrCreateInjection(type, obj);
                     else
                         throw InjectionError(obj, property, "has an unsupported dependency type");
 
@@ -629,7 +740,7 @@ namespace TypeOEngine.Typedeaf.Core
             {
                 var type = property.PropertyType;
                 if (obj is Logic)
-                    return (from as Entity)?.GetData(type);
+                    return FindParentEntity(typeof(Entity), from)?.GetData(type);
 
                 if (!typeof(EntityData).IsAssignableFrom(type))
                     throw InjectionError(obj, property, "has an unsupported dependency type");
@@ -770,30 +881,42 @@ namespace TypeOEngine.Typedeaf.Core
                 DestroyObject(drawable);
             }
 
-            internal L CreateLogic<L>(TypeOObject obj, UpdateLoop updateLoop, LogicOption<L> option, string id = null) where L : Logic, new()
+            internal L CreateLogic<L>(TypeOObject obj, UpdateLoop updateLoop, LogicOption<L> option, string id, LogicManager owner) where L : Logic, new()
             {
                 Logger.Log(LogLevel.Ludacris, $"Creating Logic of type '{typeof(L).FullName}' into {obj.GetType().FullName}");
 
-                return (L)CreateLogic(new L(), obj, updateLoop, id, logic => option?.Create((L)logic));
+                return (L)CreateLogic(new L(), obj, updateLoop, id, owner, logic => option?.Create((L)logic));
             }
 
-            internal Logic CreateLogic(Type type, TypeOObject obj, UpdateLoop updateLoop, string id = null)
+            internal Logic CreateLogic(Type type, TypeOObject obj, UpdateLoop updateLoop, string id, LogicManager owner)
             {
                 ArgumentNullException.ThrowIfNull(type);
                 if (!typeof(Logic).IsAssignableFrom(type) || type.IsAbstract)
                     throw new ArgumentException("The type must be a concrete Logic type.", nameof(type));
                 Logger.Log(LogLevel.Ludacris, $"Creating Logic of type '{type.FullName}' into {obj.GetType().FullName}");
-                return CreateLogic((Logic)Activator.CreateInstance(type), obj, updateLoop, id);
+                return CreateLogic((Logic)Activator.CreateInstance(type), obj, updateLoop, id, owner);
             }
 
-            private Logic CreateLogic(Logic logic, TypeOObject obj, UpdateLoop updateLoop, string id, Action<Logic> configure = null)
+            private Logic CreateLogic(Logic logic, TypeOObject obj, UpdateLoop updateLoop, string id, LogicManager owner, Action<Logic> configure = null)
             {
                 logic.Parent = obj;
                 logic.ID = id;
-                InitializeObject(logic, obj);
-                configure?.Invoke(logic);
-                updateLoop?.Push(logic);
-                return logic;
+                logic.LogicManager = owner;
+                logic.ChildUpdateLoop = updateLoop;
+                try
+                {
+                    InitializeObject(logic, obj);
+                    configure?.Invoke(logic);
+                    updateLoop?.Push(logic);
+                    return logic;
+                }
+                catch
+                {
+                    logic.CleanupChildren();
+                    if (logic.Initialized) logic.DoCleanup();
+                    DestroyObject(logic);
+                    throw;
+                }
             }
 
             internal void DestroyLogic(Logic logic, UpdateLoop updateLoop)
@@ -803,6 +926,7 @@ namespace TypeOEngine.Typedeaf.Core
                     updateLoop.Pop(logic);
                 }
                 logic.StopStates();
+                logic.CleanupChildren();
                 logic.DoCleanup();
                 DestroyObject(logic);
             }

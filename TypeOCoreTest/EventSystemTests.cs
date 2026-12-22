@@ -2,6 +2,7 @@ using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Events;
+using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
@@ -226,6 +227,100 @@ public class EventSystemTests : IDisposable
         }
         protected override void Cleanup() { }
         public override void Update(double dt) { }
+    }
+
+    [Fact]
+    public void LogicChildren_AreInitializedUpdatedAndDestroyedWithTheirOwner()
+    {
+        var parent = _game.Scene.Logics.Create<ParentLogicWithChild>(id: "parent");
+        var child = parent.Child;
+        var manager = parent.Logics;
+        Assert.Same(parent, child.Parent);
+        Assert.Same(manager, child.LogicManager);
+        Assert.Same(_game.ContentLoader, child.ContentLoader);
+        Assert.Same(child, manager.GetLogicByID<ChildLogic>($"{_game.Scene.ID}/parent/child"));
+
+        _game.Scene.UpdateLoop.Update(0);
+        _game.Scene.UpdateLoop.Update(0);
+        Assert.True(child.UpdateCount > 0);
+        _game.Scene.Logics.Destroy(parent);
+        Assert.False(child.Initialized);
+        Assert.True(child.CleanedUp);
+        Assert.False(manager.Initialized);
+        Assert.Null(_typeO.Context.GetTypeOObjectByID<ChildLogic>($"{_game.Scene.ID}/parent/child"));
+        Assert.Throws<InvalidOperationException>(() => parent.Logics);
+    }
+
+    public class ParentLogicWithChild : Logic
+    {
+        public ChildLogic Child { get; private set; }
+        protected override void Initialize() => Child = Logics.Create<ChildLogic>(id: "child");
+        protected override void Cleanup() { }
+        public override void Update(double dt) { }
+    }
+
+    public class ChildLogic : Logic
+    {
+        public int UpdateCount { get; private set; }
+        public bool CleanedUp { get; private set; }
+        protected override void Initialize() { }
+        protected override void Cleanup() => CleanedUp = true;
+        public override void Update(double dt) => UpdateCount++;
+    }
+
+    [Fact]
+    public void LogicChildren_AreCleanedUpWhenParentInitializationFails()
+    {
+        var before = _typeO.Context.ListAllTypeOObjects().Count;
+        Assert.Throws<InvalidOperationException>(() => _game.Scene.Logics.Create<FailingParentLogic>(id: "failure"));
+        Assert.Equal(before, _typeO.Context.ListAllTypeOObjects().Count);
+        Assert.Null(_typeO.Context.GetTypeOObjectByID<ChildLogic>($"{_game.Scene.ID}/failure/child"));
+    }
+
+    public class FailingParentLogic : Logic
+    {
+        protected override void Initialize()
+        {
+            Logics.Create<ChildLogic>(id: "child");
+            throw new InvalidOperationException("Initialization failed.");
+        }
+        protected override void Cleanup() { }
+        public override void Update(double dt) { }
+    }
+
+    [Fact]
+    public void LogicChildren_ResolveDataFromAncestorEntity()
+    {
+        var entity = _game.Scene.Entities.Create<Node>("entity");
+        var data = entity.CreateData<LeafData>();
+        var parent = entity.Logics.Create<ChildLogic>(id: "parent");
+        var child = parent.Logics.Create<InjectingChildLogic>(id: "child");
+        Assert.Same(data, child.Data);
+        entity.Logics.Destroy(parent);
+        Assert.True(data.Initialized);
+    }
+
+    public class InjectingChildLogic : Logic
+    {
+        [TypeOInject] public LeafData Data { get; private set; }
+        protected override void Initialize() { }
+        protected override void Cleanup() { }
+        public override void Update(double dt) { }
+    }
+
+    [Fact]
+    public void ClearingScenes_CleansUpNestedLogic()
+    {
+        var parent = _game.Scene.Logics.Create<ParentLogicWithChild>(id: "parent");
+        var child = parent.Child;
+        var entity = _game.Scene.Entities.Create<Node>("entity");
+        var entityLogic = entity.Logics.Create<ChildLogic>(id: "entity-logic");
+        _game.Scenes.ClearScenes();
+        Assert.False(parent.Initialized);
+        Assert.False(child.Initialized);
+        Assert.True(child.CleanedUp);
+        Assert.False(entityLogic.Initialized);
+        Assert.True(entityLogic.CleanedUp);
     }
 
     [Fact]
