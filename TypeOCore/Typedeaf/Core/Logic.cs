@@ -1,6 +1,7 @@
 ﻿using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Events;
+using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Interfaces;
 
@@ -26,6 +27,13 @@ namespace TypeOEngine.Typedeaf.Core
         private readonly Dictionary<string, State> _states = new(StringComparer.Ordinal);
         private bool _statesStopped;
 
+        [TypeOInject]
+        private Context RuntimeContext { get; set; }
+
+        private LogicManager ChildLogics;
+        private bool ChildrenClosed;
+        internal UpdateLoop ChildUpdateLoop { get; set; }
+
         /// <summary>
         /// Gets or sets the parent entity of the current entity.
         /// </summary>
@@ -40,7 +48,38 @@ namespace TypeOEngine.Typedeaf.Core
         /// Gets or sets a value indicating whether the operation is paused.
         /// </summary>
         [TypeOProperty]
-        public bool Pause { get; set; }
+        public virtual bool Pause { get; set; }
+
+        /// <summary>Gets the manager for logic children owned by this logic.</summary>
+        public LogicManager Logics
+        {
+            get
+            {
+                if (ChildrenClosed)
+                    throw new InvalidOperationException("The logic's children have been cleaned up.");
+                if (ChildLogics == null)
+                {
+                    if (RuntimeContext == null)
+                        throw new InvalidOperationException("The logic must belong to a context before creating children.");
+                    ChildLogics = new LogicManager(ChildUpdateLoop, this);
+                    RuntimeContext.InitializeObject(ChildLogics, this);
+                }
+                return ChildLogics;
+            }
+        }
+
+        /// <summary>Gets the content loader for this logic's game.</summary>
+        public ContentLoader ContentLoader => RuntimeContext?.Game?.ContentLoader
+            ?? throw new InvalidOperationException("The game content loader is not initialized.");
+
+        internal void CleanupChildren()
+        {
+            ChildrenClosed = true;
+            if (ChildLogics == null) return;
+            ChildLogics.DoCleanup();
+            RuntimeContext.DestroyObject(ChildLogics);
+            ChildLogics = null;
+        }
 
 
         [TypeOEvent]
@@ -104,6 +143,31 @@ namespace TypeOEngine.Typedeaf.Core
         {
             if (IsStateActive(id)) DeactivateState(id);
             else ActivateState(id);
+        }
+
+        /// <summary>Activates the selected states without affecting other states.</summary>
+        [TypeOEventHandler]
+        public void ActivateStates(LogicStatesEvent evt) => ApplyStates(evt, ActivateState);
+
+        /// <summary>Deactivates the selected states without affecting other states.</summary>
+        [TypeOEventHandler]
+        public void DeactivateStates(LogicStatesEvent evt) => ApplyStates(evt, DeactivateState);
+
+        /// <summary>Toggles each selected state once without affecting other states.</summary>
+        [TypeOEventHandler]
+        public void ToggleStates(LogicStatesEvent evt) => ApplyStates(evt, ToggleState);
+
+        private void ApplyStates(LogicStatesEvent evt, Action<string> action)
+        {
+            ArgumentNullException.ThrowIfNull(evt);
+            ArgumentNullException.ThrowIfNull(evt.States);
+            var ids = evt.States.Distinct(StringComparer.Ordinal).ToArray();
+            foreach (var id in ids)
+            {
+                ArgumentException.ThrowIfNullOrWhiteSpace(id, nameof(evt.States));
+                GetState(id);
+            }
+            foreach (var id in ids) action(id);
         }
 
         internal void StartStates()

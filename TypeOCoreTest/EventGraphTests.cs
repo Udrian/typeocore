@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -19,6 +20,8 @@ using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Entities;
+using TypeOEngine.Typedeaf.Core.Entities.Drawables;
+using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 using TypeOEngine.Typedeaf.Core.Interfaces;
 
 namespace TypeOCoreTest;
@@ -26,6 +29,168 @@ namespace TypeOCoreTest;
 [Collection("EditorStaticResources")]
 public class EventGraphTests
 {
+    [Fact]
+    public void AnimationRootPreview_InvokesConnectedChildInput()
+    {
+        var owner = Definition("PreviewOwner", runtimeBase: typeof(InstanceTimelineEntity));
+        owner.Interfaces.Add(typeof(IAnimationPlayer));
+        owner.Properties.Add(new Property
+        {
+            Name = nameof(IAnimationPlayer.Clip), Type = typeof(AnimationClip), GenerateCode = false,
+            Value = new AnimationClip { Layers = new() { new() { Events = new()
+            {
+                new() { Name = "Footstep", Frame = 1 }
+            } } } }
+        });
+        owner.EventGraph.Emitters.Add(new EventGraphPort
+        {
+            Name = "Footstep", EventType = typeof(TypeOEvent).FullName, TimelineOwned = true
+        });
+        var sound = new Component
+        {
+            ClassName = nameof(PreviewSoundEntity), Namespace = typeof(PreviewSoundEntity).Namespace,
+            BaseInheritedComponent = CoreComponent.EntityComponent(), Template = new EntityComponentTemplate()
+        };
+        WithID(sound, "sound");
+        owner.Children.Add(sound);
+        typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(sound, owner);
+        owner.EventGraph.Connections.Add(new EventConnection
+        {
+            Source = EventGraph.SelfKey, Signal = "Footstep", EventType = typeof(TypeOEvent).FullName,
+            Target = "sound", Input = "Play"
+        });
+        var (user, generated) = new TestCode(owner).Output();
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+            .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path))
+            .Append(MetadataReference.CreateFromFile(typeof(Entity).Assembly.Location))
+            .Append(MetadataReference.CreateFromFile(typeof(InstanceTimelineEntity).Assembly.Location));
+        var compilation = CSharpCompilation.Create("TimelineRoot" + Guid.NewGuid().ToString("N"),
+            new[] { user, generated }.Select(source => CSharpSyntaxTree.ParseText(source)),
+            references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        var type = Assembly.Load(output.ToArray()).GetType(owner.FullName, true);
+        var engine = (TypeO)TypeO.Create<EventSystemTests.EventGame>("Timeline root graph");
+        engine.Start();
+        try
+        {
+            var scene = ((EventSystemTests.EventGame)engine.Context.Game).Scene;
+            var animation = (InstanceTimelineEntity)scene.Entities.Create(type, "root");
+            var child = animation.Entities.GetEntityByID<PreviewSoundEntity>(
+                ((TypeOEngine.Typedeaf.Core.Engine.Interfaces.IHasParent)animation).FullParentPath + animation.ID + "/sound");
+            animation.EmitPreviewEvents(new[] { "Footstep" });
+            Assert.Equal(1, child.Plays);
+        }
+        finally { engine.Context.Exit(); }
+    }
+
+    [Fact]
+    public void AnimationInstanceMarker_GeneratesSubscriptionToInstanceSignal()
+    {
+        var owner = Definition("TimelineOwner");
+        var animation = new Component
+        {
+            ClassName = nameof(InstanceTimelineEntity), Namespace = typeof(InstanceTimelineEntity).Namespace,
+            BaseInheritedComponent = CoreComponent.EntityComponent(),
+            Template = new EntityComponentTemplate(), Interfaces = new() { typeof(IAnimationPlayer) }
+        };
+        WithID(animation, "animation");
+        animation.Properties.Add(new Property
+        {
+            Name = nameof(IAnimationPlayer.Clip), Type = typeof(AnimationClip), GenerateCode = false,
+            Value = new AnimationClip { Layers = new() { new() { Events = new()
+            {
+                new() { Name = "Footstep", Frame = 1 }
+            } } } }
+        });
+        owner.Children.Add(animation);
+        typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(animation, owner);
+        owner.EventGraph.Connections.Add(new EventConnection
+        {
+            Source = "animation", Signal = "Footstep", EventType = typeof(TypeOEvent).FullName, Handler = "OnFootstep"
+        });
+        var (user, generated) = new TestCode(owner).Output();
+        Assert.Contains("GetOrCreateLocalSignal<global::TypeOEngine.Typedeaf.Core.Engine.Events.TypeOEvent>(\"Footstep\")", generated);
+        var handlers = """
+            namespace GraphGame
+            {
+                partial class TimelineOwner
+                {
+                    public int Calls { get; private set; }
+                    partial void OnFootstep(global::TypeOEngine.Typedeaf.Core.Engine.Events.TypeOEvent e) { Calls++; }
+                }
+            }
+            """;
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+            .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path))
+            .Append(MetadataReference.CreateFromFile(typeof(Entity).Assembly.Location))
+            .Append(MetadataReference.CreateFromFile(typeof(InstanceTimelineEntity).Assembly.Location));
+        var compilation = CSharpCompilation.Create("TimelineGraph" + Guid.NewGuid().ToString("N"),
+            new[] { user, generated, handlers }.Select(source => CSharpSyntaxTree.ParseText(source)),
+            references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        var type = Assembly.Load(output.ToArray()).GetType(owner.FullName, true);
+        var engine = (TypeO)TypeO.Create<EventSystemTests.EventGame>("Timeline graph");
+        engine.Start();
+        try
+        {
+            var scene = ((EventSystemTests.EventGame)engine.Context.Game).Scene;
+            var first = scene.Entities.Create(type, "first");
+            var second = scene.Entities.Create(type, "second");
+            var source = ((Entity)first).Entities.GetEntityByID<InstanceTimelineEntity>(
+                ((TypeOEngine.Typedeaf.Core.Engine.Interfaces.IHasParent)first).FullParentPath + first.ID + "/animation");
+            source.EmitPreviewEvents(new[] { "Footstep" });
+            Assert.Equal(1, type.GetProperty("Calls").GetValue(first));
+            Assert.Equal(0, type.GetProperty("Calls").GetValue(second));
+        }
+        finally { engine.Context.Exit(); }
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("duplicate", false)]
+    [InlineData("", true)]
+    [InlineData("$global", true)]
+    public Task OpeningSceneWithInvalidNodeKeysShowsValidationInsteadOfCrashing(string key, bool repeater)
+        => AvaloniaTestSession.Run(() =>
+        {
+            var project = ComponentCreationTests.MakeProject();
+            var root = Definition("InvalidIdentifiers", scene: true);
+            if (repeater)
+                root.EventGraph.Nodes.Add(new EventGraphNode { Key = key, Repeater = EventRepeaterKind.PassThrough });
+            else
+            {
+                var child = Definition("ImportedAnimation");
+                WithID(child, key);
+                root.Children.Add(child);
+                if (key == "duplicate")
+                {
+                    var second = Definition("OtherAnimation");
+                    WithID(second, key);
+                    root.Children.Add(second);
+                }
+            }
+            var hooks = (IHookModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.HookModel", true));
+            var selection = Proxy<INodeSelectionModel>((method, _) => method.Name switch
+            {
+                "get_Project" => project, "get_OpenedComponent" => root, _ => null
+            });
+            var resources = Proxy<IResourceModel>((method, _) => method.GetGenericArguments()[0] == typeof(IHookModel)
+                ? hooks : method.GetGenericArguments()[0] == typeof(INodeSelectionModel) ? selection
+                : throw new InvalidOperationException(method.Name));
+            using var panel = new GraphPanel(project, resources);
+            Assert.False(string.IsNullOrWhiteSpace(panel.FindControl<TextBlock>("ValidationMessage").Text));
+            var canvas = panel.FindControl<Canvas>("GraphCanvas");
+            Assert.False(canvas.IsEnabled);
+            Assert.Empty(canvas.Children);
+            Assert.False(panel.CreateToolbarControl().IsEnabled);
+            Assert.All(root.Children, child => Assert.Equal(key, child.ID));
+        });
+
     [Fact]
     public void SavingAddsHandlerStubsOnceAndKeepsDisconnectedImplementationsValid()
     {
@@ -343,11 +508,33 @@ public class EventGraphTests
                 new EventConnection { Source = "", Signal = "OtherPulse", EventType = typeof(EventSystemTests.Ping).FullName,
                     Target = "logic", Input = "$state:Deactivate:walk" }
             });
+            foreach (var action in new[] { "Activate", "Deactivate", "Toggle" })
+            {
+                var name = action + "Selected";
+                owner.EventGraph.Emitters.Add(new EventGraphPort { Name = name, EventType = typeof(TypeOEvent).FullName });
+                owner.EventGraph.Connections.Add(new EventConnection
+                {
+                    Signal = name, EventType = typeof(TypeOEvent).FullName, Target = "logic", Input = action + "States",
+                    PayloadValues = new() { ["States"] = JsonSerializer.SerializeToElement(new[] { "walk", "jump" }) }
+                });
+            }
+            owner.EventGraph.Emitters.Add(new EventGraphPort { Name = "EmptySelection", EventType = typeof(TypeOEvent).FullName });
+            owner.EventGraph.Connections.Add(new EventConnection
+            {
+                Signal = "EmptySelection", EventType = typeof(TypeOEvent).FullName, Target = "logic", Input = "ToggleStates"
+            });
             var directory = Path.Combine(Path.GetTempPath(), "TypeOLogicStates-" + Guid.NewGuid().ToString("N"));
             var project = ComponentCreationTests.MakeProject();
             typeof(Project).GetProperty(nameof(Project.Location)).SetValue(project, directory);
             var code = new LogicCode(logic);
             typeof(TypeD.Code.Codalyzer).GetProperty("Project").SetValue(code, project);
+            var definition = new TypeD.Models.Data.PropertyDefinitions.StringListPropertyDefinition();
+            var properties = Proxy<IPropertyModel>((method, args) =>
+                method.Name == nameof(IPropertyModel.Get) && (Type)args[0] == typeof(List<string>) ? definition : null);
+            var resources = Proxy<IResourceModel>((_, _) => properties);
+            var resourceProperty = typeof(TypeD.ViewModel.ViewModelBase).GetProperty("ResourceModel");
+            var previousResources = resourceProperty.GetValue(null);
+            resourceProperty.SetValue(null, resources);
             try
             {
                 code.Init();
@@ -412,12 +599,24 @@ public class EventGraphTests
                     instance.Pulse.Emit(new EventSystemTests.Ping());
                     Assert.True(runtime.IsStateActive("walk"));
                     Assert.Equal(2, Count("WalkEnter"));
+                    instance.Events.GetSignal<TypeOEvent>("ActivateSelected").Emit(new TypeOEvent());
+                    Assert.True(runtime.IsStateActive("walk"));
+                    Assert.True(runtime.IsStateActive("jump"));
+                    instance.Events.GetSignal<TypeOEvent>("DeactivateSelected").Emit(new TypeOEvent());
+                    Assert.False(runtime.IsStateActive("walk"));
+                    Assert.False(runtime.IsStateActive("jump"));
+                    instance.Events.GetSignal<TypeOEvent>("ToggleSelected").Emit(new TypeOEvent());
+                    Assert.True(runtime.IsStateActive("walk"));
+                    Assert.True(runtime.IsStateActive("jump"));
+                    instance.Events.GetSignal<TypeOEvent>("EmptySelection").Emit(new TypeOEvent());
+                    Assert.True(runtime.IsStateActive("walk"));
+                    Assert.True(runtime.IsStateActive("jump"));
                     runtime.ToggleState("walk");
                     Assert.False(runtime.IsStateActive("walk"));
-                    Assert.Equal(2, Count("WalkExit"));
+                    Assert.Equal(3, Count("WalkExit"));
                     runtime.ActivateState("walk");
                     instance.Logics.Destroy(runtime);
-                    Assert.Equal(3, Count("WalkExit"));
+                    Assert.Equal(4, Count("WalkExit"));
                     Assert.Throws<InvalidOperationException>(() => runtime.ActivateState("walk"));
                 }
                 finally { engine.Context.Exit(); }
@@ -427,7 +626,11 @@ public class EventGraphTests
                 code.Save();
                 Assert.Contains("State_walk_Enter", File.ReadAllText(code.FilePath()));
             }
-            finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+            finally
+            {
+                resourceProperty.SetValue(null, previousResources);
+                if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+            }
     }
 
     [Fact]
@@ -3634,6 +3837,25 @@ public class EventGraphTests
         ((ComponentCreationTests.CallbackProxy)(object)proxy).Callback = callback;
         return proxy;
     }
+}
+
+public class InstanceTimelineEntity : Entity, IAnimationPlayer
+{
+    protected virtual void InternalInitialize() { }
+    public AnimationClip Clip { get; set; } = new();
+    public void PrepareAnimation() { }
+    public void SetPreviewFrame(int? frame) { }
+    public void EmitPreviewEvents(IReadOnlyList<string> names)
+    {
+        foreach (var name in names) Events.GetOrCreateLocalSignal<TypeOEvent>(name).Emit(new TypeOEvent());
+    }
+}
+
+public class PreviewSoundEntity : Entity
+{
+    public int Plays { get; private set; }
+    [TypeOEventHandler]
+    public void Play() => Plays++;
 }
 
 public class SignalGraphEntity : Entity, IUpdatable

@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace TypeOEngine.Typedeaf.Core.Attributes
 {
     /// <summary>
@@ -10,6 +12,22 @@ namespace TypeOEngine.Typedeaf.Core.Attributes
     [AttributeUsage(AttributeTargets.Property)]
     public class TypeOPropertyAttribute : Attribute
     {
+        /// <summary>Finds editor metadata on a property or an implemented interface property.</summary>
+        public static TypeOPropertyAttribute Find(PropertyInfo property)
+        {
+            ArgumentNullException.ThrowIfNull(property);
+            var attribute = property.GetCustomAttribute<TypeOPropertyAttribute>(true);
+            if (attribute != null) return attribute;
+            foreach (var interfaceType in property.DeclaringType.GetInterfaces())
+            {
+                var interfaceProperty = interfaceType.GetProperty(property.Name);
+                if (interfaceProperty?.PropertyType != property.PropertyType) continue;
+                attribute = interfaceProperty.GetCustomAttribute<TypeOPropertyAttribute>(true);
+                if (attribute != null) return attribute;
+            }
+            return null;
+        }
+
         /// <summary>
         /// Gets the description of the property.
         /// </summary>

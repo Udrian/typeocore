@@ -1,4 +1,5 @@
 ﻿using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.Core.Collections;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
@@ -90,16 +91,8 @@ namespace TypeOEngine.Typedeaf.Core
                 {
                     SortDrawables();
 
-                    var visibleCount = 0;
-                    foreach(var drawable in Drawables)
-                        if(!drawable.Hidden)
-                            visibleCount++;
-
-                    visibleDrawables = new IDrawable[visibleCount];
-                    var visibleIndex = 0;
-                    foreach(var drawable in Drawables)
-                        if(!drawable.Hidden)
-                            visibleDrawables[visibleIndex++] = drawable;
+                    visibleDrawables = Drawables.Where(drawable => !drawable.Hidden
+                        && (drawable is not TypeOObject item || AnimationVisibility.IsVisible(item))).ToArray();
                 }
 
                 if (visibleDrawables.Length > 0)

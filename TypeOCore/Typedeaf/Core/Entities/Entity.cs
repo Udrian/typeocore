@@ -171,6 +171,7 @@ namespace TypeOEngine.Typedeaf.Core
                     return;
                 }
 
+                NotifyCleaningUp();
                 for(int i = Drawables.Drawables.Count - 1; i >= 0; i--)
                 {
                     Drawables.Destroy(Drawables.Drawables[i]);

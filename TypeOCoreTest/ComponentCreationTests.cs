@@ -32,6 +32,30 @@ namespace TypeOCoreTest;
 public class ComponentCreationTests
 {
     [Fact]
+    public void UncompiledComponent_ExtractsPropertiesFromItsNearestLoadedBase()
+    {
+        var initializerType = typeof(CoreComponent).Assembly.GetType("TypeDCore.TypeDCoreInitializer", true);
+        var initializer = Activator.CreateInstance(initializerType, true);
+        var runtime = CoreComponent.SceneComponent();
+        var inherited = new Component { ClassName = "UncompiledBase", Namespace = "UnbuiltGame", BaseInheritedComponent = runtime };
+        var component = new Component { ClassName = "Imported", Namespace = "UnbuiltGame", BaseInheritedComponent = inherited };
+        var model = Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.ComponentModel", true));
+        initializerType.GetProperty("ComponentModel", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(initializer, model);
+        var provider = DispatchProxy.Create<IComponentProvider, CallbackProxy>();
+        ((CallbackProxy)provider).Callback = (_, args) =>
+            Equals(args[1], runtime.FullName) ? runtime : null;
+        initializerType.GetProperty("ComponentProvider", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(initializer, provider);
+        var properties = DispatchProxy.Create<IPropertyModel, CallbackProxy>();
+        ((CallbackProxy)properties).Callback = (_, _) => null;
+        initializerType.GetProperty("PropertyModel", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(initializer, properties);
+        var hook = new ExtractPropertiesHook(component);
+        initializerType.GetMethod("ExtractProperties").Invoke(initializer, new object[] { hook });
+        Assert.Contains(hook.Properties, property => property.Name == "ID" && property.Type == typeof(string) && property.ReadOnly);
+        var color = Assert.Single(hook.Properties, property => property.Name == "ClearColor");
+        Assert.Same(runtime, color.FromComponent);
+    }
+
+    [Fact]
     public void LogicCreation_OffersLogicRootAndDefaultNamespace()
     {
         var root = CoreComponent.LogicComponent();
@@ -823,6 +847,9 @@ public class ComponentCreationTests
         using var graphPanel = new GraphPanel(project, resources);
         initializerType.GetProperty("GraphPanel", BindingFlags.Instance | BindingFlags.NonPublic)
             .SetValue(initializer, graphPanel);
+        using var timelinePanel = new TimelinePanel();
+        initializerType.GetProperty("TimelinePanel", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(initializer, timelinePanel);
 
         void CheckMenu(MenuItem item, string expectedNamespace)
         {
@@ -835,6 +862,10 @@ public class ComponentCreationTests
 
         var init = new InitUIHook(project);
         initializerType.GetMethod("InitUI", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(initializer, new object[] { init });
+        var animationControl = Assert.Single(init.Toolbar.Groups, group => group.Name == "Animation Control");
+        Assert.IsType<Avalonia.Controls.StackPanel>(Assert.Single(animationControl.Items).CreateControl());
+        var animationTimeline = Assert.Single(init.Toolbar.Groups, group => group.Name == "Animation Timeline");
+        Assert.IsType<Avalonia.Controls.StackPanel>(Assert.Single(animationTimeline.Items).CreateControl());
         var projectMenu = Assert.Single(init.Menu.Items, item => item.Name == "_Project");
         CheckMenu(Assert.Single(projectMenu.Items, item => item.Name == "_Create Component"), null);
 

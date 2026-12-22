@@ -14,11 +14,19 @@ namespace TypeDCore.Models.Data
     public class Texture2dContent : Content
     {
         /// <summary>
-        /// Creates a thumbnail bitmap from the content data.
+        /// Caches resized previews rather than retaining full-resolution images.
         /// </summary>
-        public override void Initialize()
+        public override bool CacheThumbnail => true;
+
+        /// <summary>Creates a preview no larger than 400 by 300 pixels.</summary>
+        public override Task<Bitmap> CreateThumbnailAsync()
         {
-            Thumbnail = new Bitmap(new MemoryStream(Data));
+            using var stream = new MemoryStream(Data, writable: false);
+            using var original = new Bitmap(stream);
+            var scale = Math.Min(1, Math.Min(400.0 / original.PixelSize.Width, 300.0 / original.PixelSize.Height));
+            return Task.FromResult(original.CreateScaledBitmap(new PixelSize(
+                Math.Max(1, (int)Math.Round(original.PixelSize.Width * scale)),
+                Math.Max(1, (int)Math.Round(original.PixelSize.Height * scale)))));
         }
 
         /// <summary>
@@ -61,18 +69,17 @@ namespace TypeDCore.Models.Data
                 new("Folder", System.IO.Path.GetDirectoryName(Path))
             };
 
-            if (Thumbnail != null)
-            {
-                var size = Thumbnail.PixelSize;
-                var divisor = Gcd(size.Width, size.Height);
-                properties.Add(new("Dimensions", $"{size.Width} x {size.Height} px"));
-                if (divisor > 0)
-                    properties.Add(new("Aspect ratio", $"{size.Width / divisor}:{size.Height / divisor}"));
-                properties.Add(new("Power of two", IsPowerOfTwo(size.Width) && IsPowerOfTwo(size.Height) ? "Yes" : "No"));
-                properties.Add(new("Pixels", $"{(long)size.Width * size.Height:N0}"));
-                properties.Add(new("DPI", $"{Thumbnail.Dpi.X:0.##} x {Thumbnail.Dpi.Y:0.##}"));
-                properties.Add(new("Uncompressed memory", FormatSize((long)size.Width * size.Height * 4)));
-            }
+            using var stream = new MemoryStream(Data, writable: false);
+            using var original = new Bitmap(stream);
+            var size = original.PixelSize;
+            var divisor = Gcd(size.Width, size.Height);
+            properties.Add(new("Dimensions", $"{size.Width} x {size.Height} px"));
+            if (divisor > 0)
+                properties.Add(new("Aspect ratio", $"{size.Width / divisor}:{size.Height / divisor}"));
+            properties.Add(new("Power of two", IsPowerOfTwo(size.Width) && IsPowerOfTwo(size.Height) ? "Yes" : "No"));
+            properties.Add(new("Pixels", $"{(long)size.Width * size.Height:N0}"));
+            properties.Add(new("DPI", $"{original.Dpi.X:0.##} x {original.Dpi.Y:0.##}"));
+            properties.Add(new("Uncompressed memory", FormatSize((long)size.Width * size.Height * 4)));
 
             properties.Add(new("File size", FormatSize(Data?.LongLength ?? 0)));
             if (!string.IsNullOrEmpty(Path) && System.IO.File.Exists(Path))

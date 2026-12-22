@@ -8,6 +8,8 @@ using TypeD.Helpers;
 using TypeD.Models.Data;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Events;
+using TypeOEngine.Typedeaf.Core.Entities.Drawables;
+using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 
 namespace TypeDCore.Code;
 
@@ -18,6 +20,22 @@ internal sealed record EventGraphInput(string Name, Type EventType, EventInputDe
 /// <summary>Resolves graph nodes and checks connections before generating code.</summary>
 internal static class EventGraphModel
 {
+    public static void ValidateNodeKeys(Component root)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (key, component) in Components(root))
+        {
+            if (!ReferenceEquals(component, root) && (string.IsNullOrWhiteSpace(component.ID) || component.ID.Contains('/')))
+                throw new InvalidOperationException($"Child '{component.Name}' ({component.FullName}) needs a nonempty identifier without '/'.");
+            if (key == EventGraph.GlobalKey || !keys.Add(key))
+                throw new InvalidOperationException($"Component node identifier '{key}' is not unique. Restore unique child identifiers before editing the graph.");
+        }
+        foreach (var node in root.EventGraph.Nodes.Where(node => node.Repeater.HasValue)
+                     .Concat(root.EventGraph.Nodes.Where(node => node.CustomConditionName != null)))
+            if (string.IsNullOrWhiteSpace(node.Key) || node.Key == EventGraph.GlobalKey || !keys.Add(node.Key))
+                throw new InvalidOperationException("Graph-owned nodes must have unique keys that do not conflict with component nodes.");
+    }
+
     public static IEnumerable<(string Key, Component Component)> Components(Component root, string prefix = "")
     {
         yield return (prefix, root);
@@ -53,6 +71,14 @@ internal static class EventGraphModel
     {
         for (var current = component; current != null; current = current.BaseInheritedComponent)
             yield return current;
+    }
+
+    internal static IEnumerable<string> TimelineSignals(Component component)
+    {
+        if (component?.HasInterface(typeof(IAnimationPlayer)) != true ||
+            component.Properties.FirstOrDefault(property => property.Name == nameof(IAnimationPlayer.Clip))?.Value is not AnimationClip clip)
+            return Enumerable.Empty<string>();
+        return clip.Layers.SelectMany(layer => layer.Events).Select(marker => marker.Name).Distinct(StringComparer.Ordinal);
     }
 
     public static string PayloadTypeName(string name)
@@ -131,7 +157,8 @@ internal static class EventGraphModel
                     .Where(signal => !Declarations(component).SelectMany(declaring => declaring.EventGraph.Emitters)
                         .Any(emitter => emitter.Name == signal.Name))
                     .Concat(Declarations(component).SelectMany(declaring => declaring.EventGraph.Emitters)
-                        .Select(emitter => new EventGraphSignal(emitter.Name, ResolvePayloadType(emitter.EventType), false)));
+                        .Select(emitter => new EventGraphSignal(emitter.Name, ResolvePayloadType(emitter.EventType), false)))
+                    .Concat(TimelineSignals(component).Select(name => new EventGraphSignal(name, typeof(TypeOEvent), false)));
         }
         return signals.DistinctBy(SignalKey).OrderBy(signal => signal.Name, StringComparer.Ordinal)
             .ThenBy(signal => signal.EventType.FullName, StringComparer.Ordinal).ToList();
@@ -209,8 +236,11 @@ internal static class EventGraphModel
     public static void ResolveInput(Component root, EventConnection connection, Type eventType, Project project = null)
     {
         var input = ConnectionInput(root, connection, project);
-        if (input.EventType != null && !input.EventType.IsAssignableFrom(eventType))
+        if (input.EventType != null && !input.EventType.IsAssignableFrom(eventType) && !EventGraphPayload.CanConfigure(input.EventType))
             throw new InvalidOperationException($"Event input '{connection.Input}' on '{connection.Target}' does not accept '{eventType.FullName}'.");
+        if (connection.PayloadValues?.Count > 0)
+            EventGraphPayload.Validate(input.EventType, connection.PayloadValues,
+                TypeD.ViewModel.ViewModelBase.ResourceModel?.Get<TypeD.Models.Interfaces.IPropertyModel>());
     }
 
     public static Type RepeaterEventType(Component root, string key)
@@ -269,6 +299,8 @@ internal static class EventGraphModel
                 throw new InvalidOperationException($"Event handler '{connection.Handler}' must be a unique C# identifier.");
             if (connection.Input != null && connection.Handler != null)
                 throw new InvalidOperationException("An event connection must target either a named input or a generated handler, not both.");
+            if (connection.Input == null && connection.PayloadValues?.Count > 0)
+                throw new InvalidOperationException("Payload properties can only be configured on named event inputs.");
             if (targetRepeater == null && targetCondition == null && FindComponent(root, connection.Target) == null)
                 throw new InvalidOperationException($"Event target '{connection.Target}' no longer exists.");
             if (connection.Source != EventGraph.GlobalKey && FindRepeater(root, connection.Source) == null &&

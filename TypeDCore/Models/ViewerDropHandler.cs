@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using TypeD.Helpers;
 using TypeD.Models;
 using TypeD.Models.Data;
 using TypeD.Models.Data.Hooks;
@@ -199,10 +198,7 @@ namespace TypeDCore.Models
             if (top.FullName == child.FullName)
                 return false;
 
-            var filter = new FilterHelper();
-            parent.Template?.ChildrenFilter(filter);
-            return (filter.Filters ?? string.Empty).Contains($"{child.RootBaseComponent.FullName};")
-                && parent.Template?.CanAddChild(child) != false;
+            return parent.AllowsChildType(child) && parent.Template?.CanAddChild(child) != false;
         }
     }
 }

@@ -48,7 +48,7 @@ namespace TypeOEngine.Typedeaf.Core.Engine
                 typeObject?.DoCleanup();
             foreach (var scene in Scenes)
             {
-                scene.Value?.DoCleanup();
+                CleanupScene(scene.Value, clearEntities: false);
             }
 
             //TODO: Should we cleanup Canvas as well?
@@ -150,10 +150,27 @@ namespace TypeOEngine.Typedeaf.Core.Engine
         {
             foreach (var scene in Scenes)
             {
-                scene.Value?.DoCleanup();
-                Context.DestroyObject(scene.Value);
+                CleanupScene(scene.Value, clearEntities: true);
             }
             Scenes.Clear();
+        }
+
+        private void CleanupScene(Scene scene, bool clearEntities)
+        {
+            if (scene == null) return;
+            scene.DoCleanup();
+            if (clearEntities)
+            {
+                scene.Entities?.Clear();
+                scene.Entities?.Update(0);
+            }
+            if (scene.Logics?.Initialized == true)
+            {
+                scene.Logics.DoCleanup();
+                Context.DestroyObject(scene.Logics);
+            }
+            if (clearEntities)
+                Context.DestroyObject(scene);
         }
 
         /// <summary>Activates the scene of the specified type, creating it if needed, and returns it.</summary>

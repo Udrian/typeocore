@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using TypeD.Code;
 using TypeD.Models.Data;
 using TypeDCore.Components;
+using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 
 namespace TypeDCore.Code;
 
@@ -119,7 +120,11 @@ public abstract partial class EventComponentCode : ComponentTypeCode
             var type = "global::" + component.FullName;
             var id = Literal(component.ID);
             var path = $"(({parentReference} as global::TypeOEngine.Typedeaf.Core.Engine.Interfaces.IHasParent)?.FullParentPath ?? \"\") + {parentReference}.ID + \"/\" + {id}";
-            var lookup = component.RootBaseComponent.FullName switch
+            var template = component.Template ?? component.RootBaseComponent.Template;
+            var lookup = template?.SupportsInstanceCreation == true
+                ? template.GetInstanceLookupCode(component, parentReference, path)
+                    ?? throw new InvalidOperationException($"Event component '{component.FullName}' has no instance lookup code.")
+                : component.RootBaseComponent.FullName switch
             {
                 "TypeOEngine.Typedeaf.Core.Engine.DrawStack" => $"{parentReference}.GetDrawStack({id})",
                 "TypeOEngine.Typedeaf.Core.Entities.EntityData" => $"{parentReference}.GetData<{type}>()",
@@ -175,6 +180,7 @@ public abstract partial class EventComponentCode : ComponentTypeCode
                 ? (connection.Target.Contains('/') ? connection.Target.Substring(0, connection.Target.LastIndexOf('/')) : "")
                 : connection.Target;
             var target = targetIsRepeater ? repeaterTarget : targetIsCondition ? conditionTarget : Reference(stateParent);
+            var signal = EventGraphModel.ResolveSignal(Component, connection, Project);
             var call = targetIsRepeater
                 ? $"{target}.AcceptEvent({Literal(connection.Input)}, e);"
                 : targetIsCondition
@@ -186,8 +192,18 @@ public abstract partial class EventComponentCode : ComponentTypeCode
                     : connection.Target == EventGraph.SelfKey
                         ? $"{connection.Handler}(e);"
                         : $"{connection.Handler}({target}, e);";
+            if (input?.EventType != null && !targetIsRepeater && !targetIsCondition && input.StateId == null
+                && EventGraphPayload.CanConfigure(input.EventType))
+            {
+                var payloadType = EventGraphModel.PayloadTypeName(input.EventType.FullName);
+                var properties = TypeD.ViewModel.ViewModelBase.ResourceModel?.Get<TypeD.Models.Interfaces.IPropertyModel>();
+                var available = EventGraphPayload.Properties(input.EventType).ToDictionary(property => property.Name, StringComparer.Ordinal);
+                var assignments = connection.PayloadValues == null ? "" : string.Join(" ", connection.PayloadValues.Select(pair =>
+                    $"eventPayload.@{pair.Key} = {GetValueCode(available[pair.Key].PropertyType, EventGraphPayload.ReadValue(available[pair.Key], pair.Value, properties))};"));
+                call = $"var eventPayload = global::TypeOEngine.Typedeaf.Core.Engine.Events.TypeOEvent.CreateInputPayload<{payloadType}>(e); " +
+                    $"{assignments} {target}.Events.HandleInput({Literal(connection.Input)}, eventPayload);";
+            }
             var eventType = EventGraphModel.PayloadTypeName(connection.EventType);
-            var signal = EventGraphModel.ResolveSignal(Component, connection, Project);
             var signalName = Literal(signal.Name);
             var alias = connection.SourceAlias ?? Component.EventGraph.GetNode(connection.Source)?.SignalAliases?
                 .GetValueOrDefault(EventGraphModel.SignalKey(signal));
@@ -205,7 +221,13 @@ public abstract partial class EventComponentCode : ComponentTypeCode
             else if (connection.Source == EventGraph.GlobalKey)
                 Writer.AddLine($"Events.SubscribeGlobal<{eventType}>({signalName}, e => {{ {call} }});");
             else
-                Writer.AddLine($"Events.SubscribeTo<{eventType}>({Reference(connection.Source)}.Events.GetSignal<{eventType}>({signalName}), e => {{ {call} }});");
+            {
+                var source = EventGraphModel.FindComponent(Component, connection.Source);
+                var getter = EventGraphModel.TimelineSignals(source).Contains(signal.Name, StringComparer.Ordinal)
+                    && signal.EventType == typeof(TypeOEngine.Typedeaf.Core.Engine.Events.TypeOEvent)
+                    ? "GetOrCreateLocalSignal" : "GetSignal";
+                Writer.AddLine($"Events.SubscribeTo<{eventType}>({Reference(connection.Source)}.Events.{getter}<{eventType}>({signalName}), e => {{ {call} }});");
+            }
         }
     }
 

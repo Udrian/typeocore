@@ -27,6 +27,15 @@ namespace TypeOEngine.Typedeaf.Core
             /// </summary>
             public bool Initialized { get; internal set; }
 
+            /// <summary>Gets the context that currently owns this object.</summary>
+            public Context OwningContext { get; internal set; }
+
+            /// <summary>Gets whether cleanup has begun for this object.</summary>
+            public bool IsCleaningUp { get; internal set; }
+
+            /// <summary>Raised once before this object is cleaned up or unregistered.</summary>
+            public event Action<TypeOObject> CleaningUp;
+
             private ObjectEvents _events;
 
             /// <summary>
@@ -50,9 +59,19 @@ namespace TypeOEngine.Typedeaf.Core
 
             internal void DoCleanup()
             {
+                NotifyCleaningUp();
                 Cleanup();
                 Initialized = false;
                 EventManager?.Detach(this);
+            }
+
+            internal void NotifyCleaningUp()
+            {
+                if (IsCleaningUp) return;
+                IsCleaningUp = true;
+                var handlers = CleaningUp;
+                CleaningUp = null;
+                handlers?.Invoke(this);
             }
 
             /// <summary>

@@ -90,10 +90,25 @@ namespace TypeOEngine.Typedeaf.Core
             Context.InitializeObject(Drawables, this);
             Logics = new LogicManager(null, this);
             Context.InitializeObject(Logics, this);
-            ContentLoader = new ContentLoader(Context.ContentBinding);
-            Context.InitializeObject(ContentLoader);
+            InitializeContentLoader(Context);
             Scenes = new SceneManager(this);
             Context.InitializeObject(Scenes);
+        }
+
+        internal void InitializeContentLoader(Context context)
+        {
+            if (ContentLoader != null) return;
+            ContentLoader = new ContentLoader(context.ContentBinding);
+            try
+            {
+                context.InitializeObject(ContentLoader);
+            }
+            catch
+            {
+                context.DestroyObject(ContentLoader);
+                ContentLoader = null;
+                throw;
+            }
         }
 
         /// <summary>Cleans up the game's managers, content loader, scenes, and canvas.</summary>

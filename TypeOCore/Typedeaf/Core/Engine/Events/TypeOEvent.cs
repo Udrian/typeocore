@@ -6,6 +6,14 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
     /// <remarks>Handlers subscribed to a base event type also receive derived events.</remarks>
     public class TypeOEvent
     {
+        /// <summary>Creates a default input payload while preserving the triggering event's sender and scope.</summary>
+        /// <remarks>Graph-configured payloads are independent of the triggering event's property values.</remarks>
+        public static T CreateInputPayload<T>(TypeOEvent source) where T : TypeOEvent, new()
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            return new T { Sender = source.Sender, IsGlobal = source.IsGlobal };
+        }
+
         /// <summary>Gets the object that emitted the event, or <see langword="null"/> when emitted directly through the <see cref="EventManager"/>.</summary>
         public TypeOObject Sender { get; internal set; }
 

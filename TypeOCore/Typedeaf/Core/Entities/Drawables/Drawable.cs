@@ -29,6 +29,7 @@ namespace TypeOEngine.Typedeaf.Core
             public ContentLoader ContentLoader { get; internal set; }
 
             /// <summary>Gets or sets whether this drawable is hidden.</summary>
+            [TypeOProperty("Hide this drawable.", false, Group = "Rendering")]
             public bool Hidden { get; set; }
 
             /// <summary>Gets or sets this drawable's position in draw order.</summary>

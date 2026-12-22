@@ -56,6 +56,13 @@ namespace TypeOEngine.Typedeaf.Core
                 return this;
             }
 
+            /// <summary>Registers an owner-scoped injectable object factory.</summary>
+            public ITypeO RegisterInjection<T>(Func<TypeOObject, T> factory) where T : TypeOObject
+            {
+                Context.RegisterInjection(factory);
+                return this;
+            }
+
             /// <summary>Creates and registers a hardware implementation for an interface.</summary>
             public ITypeO AddHardware<I, H>()
                 where I : IHardware

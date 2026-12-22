@@ -1,5 +1,127 @@
 # typeocore
 
+## Content previews
+
+Font content displays sample letters, a pangram, and digits rendered with the
+content file's own font, without installing it. Font tooltips fit the entire sample
+within the available width above the file metadata, without cropping. Texture previews fit within
+400 by 300 pixels without upscaling; tooltips retain original image dimensions
+and DPI. Both types use TypeD's persistent thumbnail cache, invalidated by file
+contents or generator changes, and shared by the Content panel and content picker.
+
+## Editor timeline
+
+With Basic2d enabled, create an entity type based on **AnimationEntity** (which
+inherits **Entity2d**) and add children, such as drawables, entities, logic, or
+entity data. Open **View > Panels > Timeline** and focus the animation or a child.
+Add as many layers as needed. Select a layer and use **+** beside **Layer children** to choose an
+available child. Right-click a layer child for **Add to layer**, **Remove from
+layer**, or **Select Properties**. A layer may contain multiple children, and a
+child may appear in multiple layers. Newly added children initially have all eligible
+properties selected. An asterisk marks a customized selection; hover over the child
+to see its selected properties.
+The layer list, timeline, and children/properties sections scroll independently;
+timeline tracks retain their layer names when the sections are scrolled apart.
+Use **+** beside **Layers** to add a layer, and drag a layer's grip to reorder it.
+Right-click a layer to add or remove a layer, **Disable/Enable** its animation
+contribution, or open **Animation blending...**. Disabled layers keep their
+children and keyframes but do not contribute poses or visibility. An animation
+child is drawn only when it belongs to at least one enabled layer; unassigned
+children and descendants of hidden animation branches are not drawn or picked
+in the viewer. This does not overwrite the child's **Hidden** property, which
+can still hide a child in an enabled layer.
+Disabled and blended layers display indicators in the layer list.
+Selecting a layer does not change visibility. Choose **Set active** above the
+layer list, or right-click a layer and choose **Set active layer**, to enable
+exactly that layer and disable all others as one undoable edit. With Basic2d,
+right-click an **AnimationEntity** in the Component Explorer and choose
+**Set active layer > layer name** to make the same saved change on that instance.
+
+Set properties in the Properties panel, place the playhead, and use **Add
+keyframe** to record the selected properties of every child in the layer. Adding
+at an existing frame updates that pose. Scrubbing previews recorded values in the viewer and Properties panel
+without changing the designer's base property values. Editing a property changes
+its base value; record again to update a pose. Closing the Timeline restores the
+base values in the Properties panel. Before a property's first keyframe, its base
+value is used. Record **Hidden** to change drawable visibility.
+Click a diamond to select it, drag it to move it (snapped to whole frames), or use
+its context menu to remove it. A marker cannot move onto another marker in the same layer.
+Right-click the timeline to **Add keyframe** at the clicked frame. A track's menu
+also includes the layer options; a keyframe's menu includes **Remove keyframe**,
+**Interpolate**, and **Lock/Unlock keyframe**. Locked markers have a black center
+dot and cannot be individually moved or deleted. Recording over an existing
+marker retains its lock; removing its entire layer is still allowed.
+With the timeline focused, **Delete** removes the selected unlocked marker,
+**Left/Right** steps the playhead one frame, and **Shift+Left/Right** moves the
+selected unlocked marker one frame (or steps the playhead when no marker is selected).
+With an **AnimationEntity** or one of its children selected, editor commands provide
+**Ctrl+Space** to add a keyframe to the selected layer and **Ctrl+Left/Right** to step
+backward/forward one frame. The Timeline must be open, but does not need focus:
+the shortcuts also work while positioning children in the viewer. These shortcuts
+can be reassigned in the editor's shortcut settings. They do not intercept text
+editing in input fields; adding a keyframe participates in saving and undo/redo.
+Texture children supplied by Basic2d also offer **Generate tile animation...** in
+their layer-child menu, with a live preview and one undoable keyframe import.
+Drag the ruler or an empty track area to scrub. Enable **Interpolate** on a pose
+to interpolate toward the next pose. Numbers, vectors, colors, and equal-length
+polygon point lists interpolate; strings, booleans, enums, and content references
+hold until the next pose. Different point counts also hold. A teal connector
+between diamonds marks an interpolated span; no connector means the pose holds.
+The final keyframe has no outgoing span.
+
+Use **Add event** on the selected layer to place a named event at the playhead.
+Events appear as output ports in the Graph panel and can trigger inputs such as
+Sound's **Play**. Event markers can be selected, dragged, or deleted like
+keyframes; multiple markers may use the same name. Disabled layers do not emit
+their events. Events on an instance of a built-in animation type belong to that
+instance, while events on an editable animation type are declared on that type.
+The **Preview events** toggle controls emission during timeline playback;
+scrubbing does not emit events. Build and reload the project after changing
+graph connections so the viewer uses the updated generated connections.
+
+Layer order determines how overlapping properties are combined, not drawable
+stacking. Later enabled layers override earlier layers by default. In the
+**Animation blending...** dialog, enable **Blend overlapping values** and set a
+weight on a later layer to blend its overlapping
+values with the composed earlier layers. Discrete values switch to the later
+layer at 50%; properties without an overlap are applied directly. Drawable
+**DrawOrder** can be selected and keyframed like other editable properties.
+Existing single-child clips are migrated when loaded; their old layer-driven
+draw order and automatic pre-keyframe hiding are no longer applied.
+
+The **Animation Control** toolbar group contains the **Start**, **Previous**, **Next**,
+and **Play / Pause** icons, plus **Loop** and **Preview events**. **Play / Pause** stays at the right.
+The **Animation Timeline** group contains **Interpolate**, **Add keyframe**, and **Add event**.
+Both groups default to the top of the Timeline panel and can be moved using the
+standard toolbar layout controls. Remove keyframes through their context menu or **Delete**.
+The compact, right-aligned status bar contains editable **Frame**, **End**, and **FPS**
+fields without up/down spinner buttons, plus **Zoom**, total frame count, and
+total duration in seconds. Frame zero counts toward the total:
+an End value of 29 means 30 frames, lasting 2.5 seconds at 12 FPS.
+Frame numbering starts at zero; **End** is the inclusive last frame and cannot be
+reduced past an existing marker. **FPS** controls playback speed, and **Zoom**
+controls horizontal scale; scroll horizontally to reach later frames.
+Animation data is stored in the component's **Clip** property, participates in
+project saving and undo/redo, and is emitted into the generated game code. Timeline
+playback controls the viewer independently of runtime autoplay. Closing the Timeline
+pauses its transport and releases viewer time control. Without a focused animation,
+the panel still supports the original session-only marker UI.
+
+At runtime, `AnimationEntity` uses the normal entity child managers.
+Drawables render through the scene's draw stack and inherit the animation entity's
+position, scale, rotation, and origin through normal Entity2d transforms. Timeline
+layers update their selected, recorded properties and gate child visibility;
+other properties retain their normal behavior. **AutoPlay** defaults to true;
+use `Play()`, `Stop()`, `Seek(frame)`, and `Pause` to control playback.
+For hand-written setup, assign a validated `AnimationClip`, create children with
+matching layer target IDs, and call `PrepareAnimation()` after setup. Generated
+components do this automatically, including after placed-instance overrides and
+children are initialized. Clip changes and preparation must run on the
+initialization/render thread so texture and font poses can preload content safely.
+Module-defined pose values may implement `IAnimationInterpolatable`.
+`AnimationEntity` is registered by TypeDBasic2d; the Timeline remains in TypeDCore
+and communicates with animation entities through `IAnimationPlayer`.
+
 ## Logic components
 
 Select Logic when creating a component type in TypeDitor. Logic components derive
@@ -28,12 +150,23 @@ active-state updates. It does not fire
 on frames where the Logic was already paused.
 
 In the Logic's Graph, wire events (including existing event repeaters) to a
-state's **Activate**, **Deactivate**, or **Toggle** input. State transitions are
-not automatically exposed on containing Logic nodes. Add a named event handler
-to the Logic instead and implement the desired transition in its user code.
+state's **Activate**, **Deactivate**, or **Toggle** input.
+Logic nodes also expose **ActivateStates**, **DeactivateStates**, and
+**ToggleStates**, accepting a `LogicStatesEvent` payload. Connect any trigger,
+open its payload diamond, and select state children in **States** using the
+searchable picker. Add with **+** or Enter and remove with **X**, just as for
+animation layers. All state children are offered, including non-public states;
+removed states are excluded. The picker displays names but saves stable child
+IDs, so renaming a state keeps existing selections valid. Duplicate names are
+disambiguated with their IDs.
+An empty selection does nothing, and unselected states remain unchanged.
+Duplicate selected IDs are processed once; unknown or empty IDs reject the
+selection before any transition is applied.
 Previously wired state-transition connections remain supported.
 The same transitions are available in code through `ActivateState`,
 `DeactivateState`, and `ToggleState`, using the state's ID.
+Bulk operations are available through `ActivateStates`, `DeactivateStates`,
+and `ToggleStates` with `new LogicStatesEvent { States = new() { stateId } }`.
 
 In any supported component Graph (Entity, Scene, Logic, Drawable or EntityData),
 use **Add condition repeater** to create and name a condition node.
@@ -131,6 +264,10 @@ Destroying logic does not destroy its parent's data.
 
 ### Editor event graph
 
+Invalid or duplicate node identifiers are shown as validation errors instead of
+preventing the component from opening. Graph editing stays disabled until the
+identifiers are repaired.
+
 Open **View > Panels > Graph**, then open or focus an Entity, Scene,
 Logic, Drawable, or EntityData component. The graph shows the component, its direct
 children, and accessible descendants of child instances.
@@ -151,9 +288,37 @@ children, and accessible descendants of child instances.
 - Attributed input handlers appear on the left of component nodes, alongside
   outputs on the right. Drag an output to a named input to invoke that target's
   method. Parameterless inputs accept any payload; typed inputs accept their
-  payload type and derived types. Incompatible connections are rejected.
+  payload type and derived types. Inputs with configurable payload properties
+  also accept unrelated trigger events, constructing their own payload.
   Right-click an input to disconnect its incoming connections. Connected-only
   mode filters both inputs and outputs.
+- Mark editable properties of an input's `TypeOEvent` payload with
+  `[TypeOProperty]`. Use a concrete, public payload class with a public
+  parameterless constructor and public writable properties. Their property
+  definitions must be registered, just as for component properties.
+  Each incoming connection gets a diamond payload connector on the left of the
+  target node, on its own connection line. Click it to open the grouped property
+  popup, edit the payload values directly, and press **Apply**.
+  String lists default to one item per line unless a module supplies selectable
+  options. **Cancel** discards the draft, and
+  **Reset to defaults** restores the payload's constructor defaults before applying.
+  Configured connectors turn gold. Payload values are saved per connection and
+  support undo/redo; read-only and inherited connections can be inspected but
+  not edited. Each trigger creates a fresh input payload from its constructor
+  defaults and applies the graph's saved values, even when the triggering event
+  has the same payload type. The original event is never modified, and its sender
+  and local/global scope are preserved. Connections without saved values use
+  the payload defaults; inputs without configurable properties still forward
+  their incoming events.
+  For example, connect **Global > GameStarted** to an AnimationEntity's **Play**,
+  open its payload connector, and set **Layers**, **StartFrame**, and **Loop**.
+  Modules can customize payload fields through `EventGraphPayloadPropertyHook`,
+  including `Property.DynamicOptions` for a searchable string-list picker scoped
+  to the receiving component.
+  Keyboard and mouse input payloads also expose editable **Key** and **Button**
+  enum fields when used as Graph input payloads. Runtime notification references
+  such as `ChildAddedEvent.Parent/Child`, `ChildRemovedEvent.Parent/Child`, and
+  `SceneChangedEvent.From/To` remain read-only and are forwarded unchanged.
 - Right-click a component node and choose **Add event handler...** or
   **Add event emitter...**. Select any available `TypeOEvent` payload type and
   enter a unique C# member name. On child nodes this edits the reusable component

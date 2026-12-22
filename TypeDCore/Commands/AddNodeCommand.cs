@@ -115,7 +115,7 @@ namespace TypeDCore.Commands
                 ExactMatch = true,
                 Exclude = $"{typeof(Game).FullName};{typeof(Scene).FullName};{typeof(TypeOEngine.Typedeaf.Core.Engine.Graphics.Window).FullName};{typeof(TypeOEngine.Typedeaf.Core.Engine.DrawStack).FullName};"
             };
-            parent.Template.ChildrenFilter(filter);
+            parent.FilterChildren(filter);
             return filter;
         }
 

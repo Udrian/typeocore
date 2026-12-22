@@ -30,6 +30,7 @@ using TypeDCore.View.Dialogs.Project;
 using TypeDCore.ViewModel.Dialogs.Project;
 using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 
 namespace TypeDCore
 {
@@ -67,6 +68,7 @@ namespace TypeDCore
         EditorToolModel EditorToolModel { get; set; }
         DataPanel DataPanel { get; set; }
         GraphPanel GraphPanel { get; set; }
+        TimelinePanel TimelinePanel { get; set; }
         EntityDataTemplateModel EntityDataTemplates { get; set; }
 
         // Commands
@@ -110,6 +112,7 @@ namespace TypeDCore
             PropertyModel.Register(new Vec2PropertyDefinition());
             PropertyModel.Register(new Vec2iPropertyDefinition());
             PropertyModel.Register(new ColorPropertyDefinition());
+            PropertyModel.Register(new AnimationClipPropertyDefinition());
             PropertyModel.Register(new ContentPropertyDefinition(Resources.Get<IContentProvider>()));
             Resources.Get<ISettingModel>().InitContext<ViewerSettingContext>(project);
             Resources.Get<ISettingModel>().InitContext<OutputSettingContext>(project);
@@ -180,6 +183,7 @@ namespace TypeDCore
             Hooks.AddHook<CreateComponentDialogHook>(CreateComponentDialogRequested);
             Hooks.AddHook<AddCustomPropertyDialogHook>(AddCustomPropertyDialogRequested);
             Hooks.AddHook<PropertyContextMenuHook>(PropertyContextMenuRequested);
+            Hooks.AddHook<EventGraphPayloadPropertyHook>(ConfigureLogicStatesPayload);
 
             // Settings
 
@@ -191,6 +195,8 @@ namespace TypeDCore
             PanelModel.AttachPanel("typed_data", "Data", DataPanel, Alignment.Bottom);
             GraphPanel = new GraphPanel(project, Resources);
             PanelModel.AttachPanel("typed_graph", "Graph", GraphPanel, Alignment.Unset);
+            TimelinePanel = new TimelinePanel(project, Resources);
+            PanelModel.AttachPanel("typed_timeline", "Timeline", TimelinePanel, Alignment.Bottom);
 
             // Data
             ComponentProvider.AddBaseTypeComponent(CoreComponent.EntityComponent());
@@ -209,6 +215,7 @@ namespace TypeDCore
             // Properties
             foreach (var type in new[] { typeof(Vec2), typeof(Vec2i), typeof(Color), typeof(TypeOEngine.Typedeaf.Core.Engine.Contents.Content) })
                 PropertyModel.Unregister(type);
+            PropertyModel.Unregister(typeof(TypeOEngine.Typedeaf.Core.Entities.Drawables.AnimationClip));
 
             CreateComponentTypeCommand.Dispose();
             CreateEntityTypeCommand.Dispose();
@@ -256,6 +263,7 @@ namespace TypeDCore
             Hooks.RemoveHook<CreateComponentDialogHook>(CreateComponentDialogRequested);
             Hooks.RemoveHook<AddCustomPropertyDialogHook>(AddCustomPropertyDialogRequested);
             Hooks.RemoveHook<PropertyContextMenuHook>(PropertyContextMenuRequested);
+            Hooks.RemoveHook<EventGraphPayloadPropertyHook>(ConfigureLogicStatesPayload);
 
             // Settings
 
@@ -266,6 +274,8 @@ namespace TypeDCore
             DataPanel.Dispose();
             PanelModel.DetachPanel("typed_graph");
             GraphPanel.Dispose();
+            PanelModel.DetachPanel("typed_timeline");
+            TimelinePanel.Dispose();
             EntityDataTemplates.Dispose();
             PanelModel.RemoveViewer<ConsoleViewer>();
 
@@ -282,6 +292,24 @@ namespace TypeDCore
         }
 
         // Events
+        internal void ConfigureLogicStatesPayload(EventGraphPayloadPropertyHook hook)
+        {
+            if (!ReferenceEquals(hook.Project, Project) || hook.EventType != typeof(LogicStatesEvent)
+                || hook.Property.Name != nameof(LogicStatesEvent.States) || hook.Target?.IsBasedOn(typeof(Logic)) != true)
+                return;
+            var states = hook.Target.Children
+                .Where(child => !child.Removed && child.IsBasedOn(typeof(LogicStateDefinition))).ToList();
+            if (states.Any(state => string.IsNullOrWhiteSpace(state.ID))
+                || states.Select(state => state.ID).Distinct(StringComparer.Ordinal).Count() != states.Count)
+                throw new InvalidOperationException("Logic states must have unique, nonempty identifiers.");
+            var labels = states.ToDictionary(state => state.ID, state => string.IsNullOrWhiteSpace(state.Name) ? state.ID : state.Name,
+                StringComparer.Ordinal);
+            foreach (var group in labels.GroupBy(pair => pair.Value, StringComparer.Ordinal).Where(group => group.Count() > 1).ToList())
+                foreach (var pair in group.ToList()) labels[pair.Key] = $"{pair.Value} ({pair.Key})";
+            hook.Property.DynamicOptions = _ => labels.Keys;
+            hook.Property.DynamicOptionLabel = (_, id) => labels.GetValueOrDefault(id, id);
+        }
+
         void CreateComponentDialogRequested(CreateComponentDialogHook hook)
         {
             var baseType = hook.BaseComponent?.RootBaseComponent.FullName;
@@ -408,6 +436,16 @@ namespace TypeDCore
             {
                 Name = "Graph",
                 CreateControl = GraphPanel.CreateToolbarControl
+            });
+            hook.Toolbar.Add("Animation Control", new ToolbarItem
+            {
+                Name = "Animation Control",
+                CreateControl = TimelinePanel.CreateToolbarControl
+            });
+            hook.Toolbar.Add("Animation Timeline", new ToolbarItem
+            {
+                Name = "Animation Timeline",
+                CreateControl = TimelinePanel.CreateTimelineToolbarControl
             });
 
             hook.Menu.Items.Add(
@@ -1148,6 +1186,9 @@ namespace TypeDCore
             }
 
             var componentType = ComponentModel.GetType(hook.Component);
+            for (var inherited = hook.Component.BaseInheritedComponent; componentType == null && inherited != null;
+                inherited = inherited.BaseInheritedComponent)
+                componentType = ComponentModel.GetType(inherited);
             if(componentType == null)
                 return;
             foreach (var property in componentType.GetProperties())
@@ -1161,20 +1202,7 @@ namespace TypeDCore
                     && custom.Access != CustomPropertyAccess.Public) == true)
                     continue;
 
-                var typeOPropertyAttribute = property.GetCustomAttribute<TypeOPropertyAttribute>(true);
-
-                if(typeOPropertyAttribute == null)
-                {
-                    var interfaces = property.DeclaringType.GetInterfaces();
-                    foreach(var interfaze in interfaces)
-                    {
-                        var interfaceProp = interfaze.GetProperty(property.Name);
-                        if (interfaceProp == null) continue;
-                        typeOPropertyAttribute = interfaceProp.GetCustomAttribute<TypeOPropertyAttribute>(true);
-                        if(typeOPropertyAttribute != null)
-                            break;
-                    }
-                }
+                var typeOPropertyAttribute = TypeOPropertyAttribute.Find(property);
 
                 if (typeOPropertyAttribute != null)
                 {
@@ -1186,7 +1214,7 @@ namespace TypeDCore
                         DeclaringTypeName = property.DeclaringType.FullName,
                         Type = property.PropertyType,
                         Value = typeOPropertyAttribute.DefaultValue ?? GetDefaultValue(componentType, property),
-                        FromComponent = property.DeclaringType.FullName == componentType.FullName ? hook.Component : ComponentProvider.Load(Project, property.DeclaringType.FullName),
+                        FromComponent = property.DeclaringType.FullName == hook.Component.FullName ? hook.Component : ComponentProvider.Load(Project, property.DeclaringType.FullName),
                         ReadOnly = (property.CanWrite && property.GetSetMethod(true).IsPublic) ? false : true
                     });
                 }

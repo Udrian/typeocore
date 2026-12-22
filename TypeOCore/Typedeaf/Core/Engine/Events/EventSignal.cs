@@ -16,21 +16,28 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
         internal ObjectEvents Owner { get; private set; }
         internal EventHandlerTable Local { get; } = new();
         internal EventSignalDefinition Definition { get; private set; }
+        private string SignalName { get; set; }
+        private bool SignalGlobal { get; set; }
 
         /// <summary>Gets the name of the exposed property.</summary>
-        public string Name => BoundDefinition.Name;
+        public string Name => SignalName
+            ?? throw new InvalidOperationException("Event signals are bound before use.");
         /// <summary>Gets whether the signal is global.</summary>
-        public bool Global => BoundDefinition.Global;
-
-        private EventSignalDefinition BoundDefinition => Definition
-            ?? throw new InvalidOperationException("Event signals are bound before their owner's Initialize method.");
+        public bool Global { get { _ = Name; return SignalGlobal; } }
 
         internal void Bind(ObjectEvents owner, EventSignalDefinition definition)
         {
-            if (Owner != null && (!ReferenceEquals(Owner, owner) || Name != definition.Name))
+            Bind(owner, definition.Name, definition.Global);
+            Definition = definition;
+        }
+
+        internal void Bind(ObjectEvents owner, string name, bool global)
+        {
+            if (Owner != null && (!ReferenceEquals(Owner, owner) || Name != name || Global != global))
                 throw new InvalidOperationException("An event signal instance cannot be shared between properties or objects.");
             Owner = owner;
-            Definition = definition;
+            SignalName = name;
+            SignalGlobal = global;
         }
 
         /// <summary>Discovers and validates public, inherited, attributed instance signal properties.</summary>

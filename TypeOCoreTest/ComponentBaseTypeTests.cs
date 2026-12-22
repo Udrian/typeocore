@@ -54,12 +54,13 @@ public class ComponentBaseTypeTests
     private const string DrawStackName = "TypeOEngine.Typedeaf.Core.Engine.DrawStack";
 
     [Fact]
-    public void LogicChildren_AreAllowedOnlyUnderGamesEntitiesAndScenes()
+    public void LogicChildren_AreAllowedUnderGamesEntitiesScenesAndLogics()
     {
         var logic = Derive("Movement", CoreComponent.LogicComponent());
         logic.Template = new LogicComponentTemplate();
         foreach (var parent in new[] { CoreComponent.EntityComponent(), CoreComponent.SceneComponent(),
-            Derive("Actor", CoreComponent.EntityComponent()), Derive("Level", CoreComponent.SceneComponent()) })
+            Derive("Actor", CoreComponent.EntityComponent()), Derive("Level", CoreComponent.SceneComponent()),
+            CoreComponent.LogicComponent(), logic })
         {
             parent.Template ??= parent.RootBaseComponent.Template;
             Assert.True(new FilterHelperProbe(parent).Accepts(logic));
@@ -73,7 +74,7 @@ public class ComponentBaseTypeTests
         Assert.True(game.Template.CanAddChild(logic));
 
         foreach (var parent in new[] { CoreComponent.DrawableComponent(),
-            CoreComponent.WindowComponent(), CoreComponent.DrawStackComponent(), CoreComponent.LogicComponent(), logic })
+            CoreComponent.WindowComponent(), CoreComponent.DrawStackComponent() })
         {
             Assert.False(new FilterHelperProbe(parent).Accepts(logic));
             Assert.False(parent.Template.CanAddChild(logic));
@@ -135,6 +136,21 @@ public class ComponentBaseTypeTests
         Assert.Contains("if (child2 != null) this.Actor.Logics.Destroy(child2);", output);
         Assert.Contains($"this.NewMovement = this.Actor.Logics.Create<Game.NewMovement>(id: \"{added.ID}\");", output);
         Assert.DoesNotContain("public Game.Movement Movement", output);
+    }
+
+    [Fact]
+    public void LogicChildren_GenerateChildrenNestedUnderLogicInstances()
+    {
+        var scene = Derive("Level", CoreComponent.SceneComponent());
+        var parent = Child("Movement", CoreComponent.LogicComponent(), true);
+        var nested = Child("Sound", CoreComponent.LogicComponent(), true);
+        nested.Properties.Add(new Property { Name = "Pause", Type = typeof(bool), Value = true });
+        parent.Children.Add(nested);
+        scene.Children.Add(parent);
+
+        var output = GenerateSceneCode(scene);
+        Assert.Contains("this.Sound = this.Movement.Logics.Create<Game.Sound>", output);
+        Assert.Contains("this.Sound.Pause = true;", output);
     }
 
     [Fact]
