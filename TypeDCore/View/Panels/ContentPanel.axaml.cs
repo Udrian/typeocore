@@ -5,9 +5,12 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using TypeD.Models.Data;
+using TypeD.Models.Data.Hooks;
+using TypeD.Models.Interfaces;
 using TypeDCore.Models;
 using TypeD.Models;
 using TypeDCore.ViewModel.Panels;
+using TypeD.ViewModel;
 
 namespace TypeDCore.View.Panels;
 
@@ -51,6 +54,8 @@ public partial class ContentPanel : UserControl
     private void ContentList_PointerPressed(object sender, PointerPressedEventArgs e)
     {
         var item = (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<ListBoxItem>().FirstOrDefault()?.DataContext as ContentPanelViewModel.ImageItem;
+        if (item != null && e.GetCurrentPoint(ContentList).Properties.IsRightButtonPressed)
+            ViewModel.SelectedItem = item;
         var isTextBox = e.Source is Visual visual && visual.GetSelfAndVisualAncestors().OfType<TextBox>().Any();
         _pressed = item != null && !isTextBox && e.GetCurrentPoint(ContentList).Properties.IsLeftButtonPressed ? e : null;
         _dragItem = item;
@@ -234,7 +239,25 @@ public partial class ContentPanel : UserControl
     private void ContextMenu_Opening(object sender, System.ComponentModel.CancelEventArgs e)
     {
         e.Cancel = ViewModel.SelectedItem == null;
+        if (sender is not ContextMenu menu) return;
+        if (PreviewMenuItem != null)
+            menu.Items.Remove(PreviewMenuItem);
+        PreviewMenuItem = null;
+        if (e.Cancel) return;
+        var path = ViewModel.SelectedItem.Path;
+        var preview = ViewModelBase.ResourceModel.Get<IHookModel>().Shoot(new ContentPreviewHook
+        {
+            Presentation = ContentPreviewPresentation.Menu,
+            GetPath = () => path
+        }).Result;
+        if (preview is MenuItem item)
+        {
+            PreviewMenuItem = item;
+            menu.Items.Insert(0, item);
+        }
     }
+
+    private MenuItem PreviewMenuItem;
 
     private void Rename_Click(object sender, RoutedEventArgs e)
     {

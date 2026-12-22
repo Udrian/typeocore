@@ -2,8 +2,10 @@ using System.Windows.Input;
 using CommunityToolkit.Mvvm.Input;
 using TypeD.Models.Interfaces;
 using TypeD.Models.Data;
+using TypeD.Models.Data.Hooks;
 using TypeD.Models.Providers.Interfaces;
 using TypeD.ViewModel;
+using Avalonia.Controls;
 using EngineContent = TypeOEngine.Typedeaf.Core.Engine.Contents.Content;
 
 namespace TypeDCore.Models.Data.PropertyDefinitions
@@ -20,6 +22,23 @@ namespace TypeDCore.Models.Data.PropertyDefinitions
         {
             BrowseCommand = new AsyncRelayCommand(BrowseAsync);
             ClearCommand = new RelayCommand(() => Value = null);
+            Preview = ResourceModel?.Get<IHookModel>()?.Shoot(new ContentPreviewHook
+            {
+                Presentation = ContentPreviewPresentation.Inline,
+                ContentType = property.Type,
+                GetPath = GetPreviewPath,
+                PathSource = this
+            }).Result;
+        }
+
+        /// <summary>Gets the module-provided preview control, if available.</summary>
+        public Control Preview { get; }
+
+        private string GetPreviewPath()
+        {
+            var project = ResourceModel.Get<INodeSelectionModel>()?.Project;
+            var path = Value as string;
+            return project == null || string.IsNullOrEmpty(path) ? null : Path.Combine(project.ProjectContentPath, path);
         }
 
         /// <summary>
