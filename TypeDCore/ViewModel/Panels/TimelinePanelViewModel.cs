@@ -369,6 +369,48 @@ public sealed class TimelinePanelViewModel : ViewModelBase
     internal static bool CanAnimateProperty(Property property) => !property.ReadOnly && !property.Hidden && property.GenerateCode
         && property.Name is not ("ID" or "Name" or "Clip");
 
+    /// <summary>Merges child values into unlocked poses as one edit, preserving other properties and pose settings.</summary>
+    public void MergeTargetKeyframes(TimelineLayer layer, TimelineLayerTarget target,
+        IReadOnlyDictionary<int, Dictionary<string, JsonElement>> frames, int endFrame)
+    {
+        ArgumentNullException.ThrowIfNull(frames);
+        if (!IsAnimationBound || !ReferenceEquals(SelectedLayer, layer) || !Layers.Contains(layer)
+            || !layer.Targets.Contains(target) || target.Component is not { Removed: false } component
+            || !AvailableTargets.Contains(component))
+            throw new InvalidOperationException("The animation layer or child changed while the dialog was open.");
+        if (frames.Count == 0 || endFrame < 1 || endFrame > 36000
+            || frames.Any(frame => frame.Key < 0 || frame.Key > endFrame || frame.Value == null || frame.Value.Count == 0))
+            throw new ArgumentException("Generated frames must fit within timeline frames 0 to 36000.", nameof(frames));
+        var names = frames.Values.SelectMany(values => values.Keys).Distinct(StringComparer.Ordinal).ToList();
+        if (names.Any(name => !component.Properties.Any(property => property.Name == name && CanAnimateProperty(property)))
+            || frames.Values.Any(values => values.Values.Any(value => value.ValueKind == JsonValueKind.Undefined)))
+            throw new InvalidOperationException("The generated animation contains unavailable properties or invalid values.");
+        var clip = ExportClip();
+        var data = clip.Layers[Layers.IndexOf(layer)];
+        var poses = data.Keyframes.ToDictionary(pose => pose.Frame);
+        foreach (var frame in frames)
+        {
+            poses.TryGetValue(frame.Key, out var pose);
+            if (pose?.Locked == true)
+                throw new InvalidOperationException($"Keyframe {frame.Key} is locked. Unlock it before generating this sequence.");
+            if (pose == null)
+            {
+                pose = new AnimationKeyframe { Frame = frame.Key };
+                data.Keyframes.Add(pose);
+            }
+            if (!pose.TargetValues.TryGetValue(target.Id, out var values))
+                pose.TargetValues.Add(target.Id, values = new Dictionary<string, JsonElement>(StringComparer.Ordinal));
+            foreach (var value in frame.Value) values[value.Key] = value.Value.Clone();
+        }
+        var selected = data.Targets.Single(child => child.TargetId == target.Id).Properties;
+        foreach (var name in names)
+            if (!selected.Contains(name)) selected.Add(name);
+        clip.EndFrame = Math.Max(clip.EndFrame, endFrame);
+        clip.Validate();
+        LoadClip(clip, AvailableTargets.ToDictionary(child => child.ID, StringComparer.Ordinal));
+        NotifyEdited();
+    }
+
     /// <summary>Removes the selected layer and its markers.</summary>
     public void RemoveLayer()
     {

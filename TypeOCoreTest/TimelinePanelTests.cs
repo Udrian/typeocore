@@ -19,6 +19,60 @@ namespace TypeOCoreTest;
 public class TimelinePanelTests
 {
     [Fact]
+    public void GeneratedKeyframes_MergeAtomicallyPreservingOtherValuesAndSettings()
+    {
+        var child = new Component();
+        foreach (var name in new[] { "TileWidth", "TileHeight", "CurrentFrame", "Amount" })
+            child.Properties.Add(new Property { Name = name, Type = typeof(int), Value = 0 });
+        child.Properties.Add(new Property { Name = "ID", Type = typeof(string), Value = "sprite" });
+        var clip = new AnimationClip { EndFrame = 2, Layers = new()
+        {
+            new() { Targets = new() { new() { TargetId = "sprite", Properties = new() { "Amount" } } },
+                Keyframes = new() { new() { Frame = 0, Interpolate = true, TargetValues = new()
+                {
+                    ["sprite"] = new() { ["Amount"] = JsonSerializer.SerializeToElement(9) },
+                    ["other"] = new() { ["Amount"] = JsonSerializer.SerializeToElement(7) }
+                } } } }
+        } };
+        var model = new TimelinePanelViewModel();
+        model.LoadClip(clip, new Dictionary<string, Component> { ["sprite"] = child });
+        var oldLayer = model.SelectedLayer;
+        var oldTarget = model.SelectedLayerTarget;
+        var edits = 0;
+        model.Edited += () => edits++;
+        Dictionary<string, JsonElement> Pose(int frame) => new()
+        {
+            ["TileWidth"] = JsonSerializer.SerializeToElement(8),
+            ["TileHeight"] = JsonSerializer.SerializeToElement(4),
+            ["CurrentFrame"] = JsonSerializer.SerializeToElement(frame)
+        };
+        model.MergeTargetKeyframes(oldLayer, oldTarget, new Dictionary<int, Dictionary<string, JsonElement>>
+        {
+            [0] = Pose(1), [4] = Pose(2)
+        }, 5);
+        Assert.Equal(1, edits);
+        Assert.Equal(24, model.FramesPerSecond);
+        Assert.Equal(5, model.EndFrame);
+        var saved = model.ExportClip().Layers.Single();
+        Assert.True(new[] { "Amount", "TileWidth", "TileHeight", "CurrentFrame" }.ToHashSet().SetEquals(saved.Targets[0].Properties));
+        Assert.True(saved.Keyframes[0].Interpolate);
+        Assert.Equal(9, saved.Keyframes[0].TargetValues["sprite"]["Amount"].GetInt32());
+        Assert.Equal(7, saved.Keyframes[0].TargetValues["other"]["Amount"].GetInt32());
+        Assert.Equal(2, saved.Keyframes[1].TargetValues["sprite"]["CurrentFrame"].GetInt32());
+        Assert.Throws<InvalidOperationException>(() => model.MergeTargetKeyframes(oldLayer, oldTarget,
+            new Dictionary<int, Dictionary<string, JsonElement>> { [1] = Pose(0) }, 5));
+
+        model.SelectKeyframe(model.SelectedLayer, 4);
+        model.KeyframeLocked = true;
+        var before = model.ExportClip().ToJson();
+        edits = 0;
+        Assert.Throws<InvalidOperationException>(() => model.MergeTargetKeyframes(model.SelectedLayer, model.SelectedLayerTarget,
+            new Dictionary<int, Dictionary<string, JsonElement>> { [0] = Pose(5), [4] = Pose(6) }, 10));
+        Assert.Equal(before, model.ExportClip().ToJson());
+        Assert.Equal(0, edits);
+    }
+
+    [Fact]
     public void Layers_ReorderAndRemoveWithoutLosingOtherMarkers()
     {
         var model = new TimelinePanelViewModel();

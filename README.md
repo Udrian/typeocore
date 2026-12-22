@@ -42,6 +42,8 @@ backward/forward one frame. The Timeline must be open, but does not need focus:
 the shortcuts also work while positioning children in the viewer. These shortcuts
 can be reassigned in the editor's shortcut settings. They do not intercept text
 editing in input fields; adding a keyframe participates in saving and undo/redo.
+Texture children supplied by Basic2d also offer **Generate tile animation...** in
+their layer-child menu, with a live preview and one undoable keyframe import.
 Drag the ruler or an empty track area to scrub. Enable **Interpolate** on a pose
 to interpolate toward the next pose. Numbers, vectors, colors, and equal-length
 polygon point lists interpolate; strings, booleans, enums, and content references

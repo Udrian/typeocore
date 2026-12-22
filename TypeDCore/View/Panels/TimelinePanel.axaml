@@ -101,11 +101,7 @@
                                 <Border Background="Transparent" ContextRequested="Child_ContextRequested"
                                         ToolTip.Tip="{Binding PropertyTooltip}">
                                     <Border.ContextMenu>
-                                        <ContextMenu>
-                                            <MenuItem Header="Add to layer" Click="AddTarget_Click"/>
-                                            <MenuItem Header="Remove from layer" Click="RemoveTarget_Click"/>
-                                            <MenuItem Header="Select Properties" Click="SelectProperties_Click"/>
-                                        </ContextMenu>
+                                        <ContextMenu/>
                                     </Border.ContextMenu>
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
                                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>

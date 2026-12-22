@@ -16,6 +16,7 @@ using Avalonia.VisualTree;
 using TypeDCore.ViewModel.Panels;
 using TypeD.Models.Data;
 using TypeD.Models.Interfaces;
+using TypeDCore.Models.Data.Hooks;
 
 namespace TypeDCore.View.Panels;
 
@@ -28,6 +29,8 @@ public partial class TimelinePanel : UserControl, IDisposable
     private readonly Stopwatch _clock = new();
     private bool _disposed;
     private readonly TimelineAnimationBinding _binding;
+    private readonly Project _project;
+    private readonly IHookModel _hooks;
     private readonly List<StackPanel> _toolbars = new();
     private TimelineLayer _pressedLayer;
     private IPointer _layerPointer;
@@ -61,6 +64,8 @@ public partial class TimelinePanel : UserControl, IDisposable
     /// <summary>Creates a Timeline that edits the focused AnimationEntity in a project.</summary>
     public TimelinePanel(Project project, IResourceModel resources) : this()
     {
+        _project = project;
+        _hooks = resources.Get<IHookModel>();
         _binding = new TimelineAnimationBinding(project, resources, _viewModel, CanUseTimelineShortcuts);
     }
 
@@ -364,8 +369,28 @@ public partial class TimelinePanel : UserControl, IDisposable
 
     private void Child_ContextRequested(object sender, ContextRequestedEventArgs e)
     {
-        if (sender is Control { DataContext: TimelineLayerTarget target })
-            _viewModel.SelectedLayerTarget = target;
+        if (sender is not Border { DataContext: TimelineLayerTarget target, ContextMenu: { } menu } row) return;
+        _viewModel.SelectedLayerTarget = target;
+        var add = new MenuItem { Header = "Add to layer" };
+        add.Click += AddTarget_Click;
+        var remove = new MenuItem { Header = "Remove from layer" };
+        remove.Click += RemoveTarget_Click;
+        var properties = new MenuItem { Header = "Select Properties" };
+        properties.Click += SelectProperties_Click;
+        var items = new List<MenuItem> { add, remove, properties };
+        if (_hooks != null && TopLevel.GetTopLevel(this) is Window owner)
+        {
+            var hook = _hooks.Shoot(new TimelineChildContextMenuHook
+            {
+                Project = _project, Owner = owner, Timeline = _viewModel,
+                Layer = _viewModel.SelectedLayer, Target = target
+            });
+            items.AddRange(hook.Items);
+        }
+        menu.ItemsSource = items;
+        menu.PlacementRect = e.TryGetPosition(row, out var position) ? new Rect(position, default(Size)) : null;
+        menu.Open(row);
+        e.Handled = true;
     }
 
     private void LayerList_ContextRequested(object sender, ContextRequestedEventArgs e)
