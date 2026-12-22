@@ -72,6 +72,9 @@ public sealed class TimelineLayer : ViewModelBase
     private double _weight = 50;
     internal SortedSet<int> Frames { get; } = new();
     internal Dictionary<int, AnimationKeyframe> Poses { get; } = new();
+    internal List<AnimationEvent> EventMarkers { get; } = new();
+    /// <summary>Gets the named event markers in this layer.</summary>
+    public IReadOnlyList<AnimationEvent> Events => EventMarkers;
     /// <summary>Gets the children included in this layer.</summary>
     public ObservableCollection<TimelineLayerTarget> Targets { get; } = new();
     /// <summary>Gets or sets whether this layer's animation contribution is disabled.</summary>
@@ -107,11 +110,14 @@ public sealed class TimelinePanelViewModel : ViewModelBase
 {
     private TimelineLayer _selectedLayer;
     private int? _selectedKeyframe;
+    private AnimationEvent _selectedEvent;
     private int _currentFrame;
     private int _endFrame = 240;
     private int _framesPerSecond = 24;
     private double _pixelsPerFrame = 8;
     private bool _isPlaying;
+    private bool _previewEventsEnabled = true;
+    private bool _previewStarted;
     private bool _loop;
     private double _playbackPosition;
     private int _nextLayer = 1;
@@ -126,6 +132,8 @@ public sealed class TimelinePanelViewModel : ViewModelBase
     public event Action Changed;
     /// <summary>Notifies the editor binding that saved animation data was edited.</summary>
     public event Action Edited;
+    /// <summary>Raised for events crossed during editor preview playback.</summary>
+    public event Action<IReadOnlyList<string>> PreviewEvents;
     /// <summary>Captures a child's editable designer values.</summary>
     public Func<Component, IReadOnlySet<string>, Dictionary<string, JsonElement>> CapturePose { get; set; }
     /// <summary>Gets whether the timeline is editing a saved animation.</summary>
@@ -207,6 +215,7 @@ public sealed class TimelinePanelViewModel : ViewModelBase
                 throw new ArgumentException("The selected layer must belong to this timeline.", nameof(value));
             if (!SetProperty(ref _selectedLayer, value)) return;
             SelectedKeyframe = null;
+            SelectedEvent = null;
             SelectedLayerTarget = value?.Targets.FirstOrDefault();
             NotifyState();
         }
@@ -237,6 +246,13 @@ public sealed class TimelinePanelViewModel : ViewModelBase
         private set => SetProperty(ref _selectedKeyframe, value);
     }
 
+    /// <summary>Gets the selected event marker.</summary>
+    public AnimationEvent SelectedEvent
+    {
+        get => _selectedEvent;
+        private set => SetProperty(ref _selectedEvent, value);
+    }
+
     /// <summary>Gets or sets the playhead position, clamped to the timeline.</summary>
     public int CurrentFrame
     {
@@ -253,7 +269,7 @@ public sealed class TimelinePanelViewModel : ViewModelBase
     }
 
     /// <summary>Gets the earliest end frame that preserves all existing markers.</summary>
-    public int MinimumEndFrame => Math.Max(1, Layers.SelectMany(layer => layer.Keyframes).DefaultIfEmpty(0).Max());
+    public int MinimumEndFrame => Math.Max(1, Layers.SelectMany(layer => layer.Keyframes.Concat(layer.Events.Select(marker => marker.Frame))).DefaultIfEmpty(0).Max());
 
     /// <summary>Gets or sets the inclusive last frame. Existing keyframes are never truncated.</summary>
     public int EndFrame
@@ -307,6 +323,13 @@ public sealed class TimelinePanelViewModel : ViewModelBase
         {
             if (SetProperty(ref _isPlaying, value)) OnPropertyChanged(nameof(PlayLabel));
         }
+    }
+
+    /// <summary>Gets or sets whether editor playback emits animation events.</summary>
+    public bool PreviewEventsEnabled
+    {
+        get => _previewEventsEnabled;
+        set => SetProperty(ref _previewEventsEnabled, value);
     }
 
     /// <summary>Gets or sets whether playback wraps after the last frame.</summary>
@@ -460,11 +483,13 @@ public sealed class TimelinePanelViewModel : ViewModelBase
         if (index == destination) return;
         var selected = SelectedLayer;
         var keyframe = SelectedKeyframe;
+        var marker = SelectedEvent;
         var target = SelectedLayerTarget;
         Layers.Move(index, destination);
         // The bound ListBox can clear selection while processing a collection move.
         SelectedLayer = selected;
         SelectedKeyframe = keyframe;
+        SelectedEvent = marker;
         SelectedLayerTarget = target;
         NotifyState();
         NotifyEdited();
@@ -507,6 +532,7 @@ public sealed class TimelinePanelViewModel : ViewModelBase
         {
             Frame = CurrentFrame, Interpolate = interpolate, Locked = existing?.Locked == true, TargetValues = values
         };
+        SelectedEvent = null;
         SelectedKeyframe = CurrentFrame;
         NotifyState();
         NotifyEdited();
@@ -518,6 +544,8 @@ public sealed class TimelinePanelViewModel : ViewModelBase
         if (!Layers.Contains(layer) || !layer.Frames.Contains(frame))
             throw new ArgumentException("The keyframe must belong to this timeline.");
         SelectedLayer = layer;
+        _previewStarted = false;
+        SelectedEvent = null;
         SelectedKeyframe = frame;
         CurrentFrame = frame;
         NotifyState();
@@ -526,9 +554,63 @@ public sealed class TimelinePanelViewModel : ViewModelBase
     /// <summary>Selects a playhead position without selecting a keyframe.</summary>
     public void SelectFrame(int frame)
     {
+        _previewStarted = false;
         SelectedKeyframe = null;
+        SelectedEvent = null;
         CurrentFrame = frame;
         NotifyState();
+    }
+
+    /// <summary>Adds a named event marker to the selected layer at the playhead.</summary>
+    public void AddEvent(string name)
+    {
+        if (!IsAnimationBound || SelectedLayer == null)
+            throw new InvalidOperationException("Select an animation layer before adding an event.");
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("An event name is required.", nameof(name));
+        if (SelectedLayer.Events.Any(marker => marker.Frame == CurrentFrame))
+            throw new InvalidOperationException("This layer already has an event at this frame.");
+        var marker = new AnimationEvent { Name = name, Frame = CurrentFrame };
+        SelectedLayer.EventMarkers.Add(marker);
+        SelectedKeyframe = null;
+        SelectedEvent = marker;
+        NotifyState();
+        NotifyEdited();
+    }
+
+    /// <summary>Selects an event marker and moves the playhead to it.</summary>
+    public void SelectEvent(TimelineLayer layer, AnimationEvent marker)
+    {
+        if (!Layers.Contains(layer) || !layer.EventMarkers.Contains(marker))
+            throw new ArgumentException("The event marker must belong to this timeline.");
+        SelectedLayer = layer;
+        _previewStarted = false;
+        SelectedKeyframe = null;
+        SelectedEvent = marker;
+        CurrentFrame = marker.Frame;
+        NotifyState();
+    }
+
+    /// <summary>Moves the selected event marker without replacing another event.</summary>
+    public void MoveEvent(int frame)
+    {
+        if (SelectedLayer == null || SelectedEvent == null) return;
+        frame = Math.Clamp(frame, 0, EndFrame);
+        if (frame == SelectedEvent.Frame || SelectedLayer.Events.Any(marker => marker.Frame == frame)) return;
+        SelectedEvent.Frame = frame;
+        CurrentFrame = frame;
+        NotifyState();
+        NotifyEdited();
+    }
+
+    /// <summary>Removes the selected event marker.</summary>
+    public void RemoveEvent()
+    {
+        if (SelectedLayer == null || SelectedEvent == null) return;
+        SelectedLayer.EventMarkers.Remove(SelectedEvent);
+        SelectedEvent = null;
+        NotifyState();
+        NotifyEdited();
     }
 
     /// <summary>Moves a selected marker, clamping to the timeline and rejecting collisions.</summary>
@@ -565,6 +647,11 @@ public sealed class TimelinePanelViewModel : ViewModelBase
     {
         if (!IsPlaying && CurrentFrame == EndFrame) CurrentFrame = 0;
         IsPlaying = !IsPlaying;
+        if (IsPlaying && !_previewStarted)
+        {
+            _previewStarted = true;
+            EmitPreview(EventClip().EventsAt(CurrentFrame));
+        }
     }
 
     /// <summary>Pauses playback without resetting the playhead.</summary>
@@ -574,6 +661,7 @@ public sealed class TimelinePanelViewModel : ViewModelBase
     public void Step(int frames)
     {
         Pause();
+        _previewStarted = false;
         CurrentFrame = (int)Math.Clamp((long)CurrentFrame + frames, 0, EndFrame);
     }
 
@@ -582,16 +670,41 @@ public sealed class TimelinePanelViewModel : ViewModelBase
     {
         if (!double.IsFinite(seconds) || seconds < 0) throw new ArgumentOutOfRangeException(nameof(seconds));
         if (!IsPlaying) return;
+        var previous = _playbackPosition;
         var position = _playbackPosition + seconds * FramesPerSecond;
+        if (!double.IsFinite(position)) throw new ArgumentOutOfRangeException(nameof(seconds));
+        if (PreviewEventsEnabled && IsAnimationBound)
+            EmitPreview(EventClip().EventsCrossed(previous, seconds * FramesPerSecond, Loop));
         if (Loop)
             position %= EndFrame + 1;
         else if (position >= EndFrame)
         {
             position = EndFrame;
             Pause();
+            _previewStarted = false;
         }
+
         CurrentFrame = (int)position;
         _playbackPosition = position;
+    }
+
+    private AnimationClip EventClip() => new()
+    {
+        EndFrame = EndFrame,
+        Layers = Layers.Select(layer => new AnimationLayer
+        {
+            Disabled = layer.Disabled, Events = layer.Events.ToList()
+        }).ToList()
+    };
+
+    private void EmitPreview(IEnumerable<AnimationEvent> markers)
+    {
+        if (!PreviewEventsEnabled || !IsAnimationBound) return;
+        foreach (var marker in markers)
+        {
+            CurrentFrame = marker.Frame;
+            PreviewEvents?.Invoke(new[] { marker.Name });
+        }
     }
 
     private void NotifyState()
@@ -615,6 +728,7 @@ public sealed class TimelinePanelViewModel : ViewModelBase
         var selectedIndex = SelectedLayer == null ? -1 : Layers.IndexOf(SelectedLayer);
         var selectedTargetId = SelectedLayerTarget?.Id;
         var selectedFrame = SelectedKeyframe;
+        var selectedEvent = SelectedEvent;
         _loading = true;
         try
         {
@@ -644,6 +758,7 @@ public sealed class TimelinePanelViewModel : ViewModelBase
                     layer.Frames.Add(pose.Frame);
                     layer.Poses.Add(pose.Frame, pose);
                 }
+                layer.EventMarkers.AddRange(data.Events);
                 layer.PropertyChanged += LayerChanged;
                 Layers.Add(layer);
             }
@@ -652,6 +767,8 @@ public sealed class TimelinePanelViewModel : ViewModelBase
                 ?? SelectedLayer?.Targets.FirstOrDefault();
             if (SelectedLayer != null && selectedFrame.HasValue && SelectedLayer.Frames.Contains(selectedFrame.Value))
                 SelectedKeyframe = selectedFrame;
+            SelectedEvent = SelectedLayer?.Events.FirstOrDefault(marker =>
+                selectedEvent != null && marker.Frame == selectedEvent.Frame && marker.Name == selectedEvent.Name);
             SelectedTarget = AvailableTargets.FirstOrDefault(target => ReferenceEquals(target, SelectedTarget))
                 ?? AvailableTargets.FirstOrDefault();
             CurrentFrame = CurrentFrame;
@@ -683,7 +800,8 @@ public sealed class TimelinePanelViewModel : ViewModelBase
                 TargetId = target.Id,
                 Properties = target.Properties.Where(option => option.IsSelected).Select(option => option.Name).ToList()
             }).ToList(),
-            Keyframes = layer.Poses.Values.OrderBy(pose => pose.Frame).ToList()
+            Keyframes = layer.Poses.Values.OrderBy(pose => pose.Frame).ToList(),
+            Events = layer.Events.OrderBy(marker => marker.Frame).ToList()
         }).ToList()
     }.Copy();
 

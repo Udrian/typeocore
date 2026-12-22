@@ -8,6 +8,8 @@ using TypeD.Helpers;
 using TypeD.Models.Data;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Events;
+using TypeOEngine.Typedeaf.Core.Entities.Drawables;
+using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 
 namespace TypeDCore.Code;
 
@@ -69,6 +71,14 @@ internal static class EventGraphModel
     {
         for (var current = component; current != null; current = current.BaseInheritedComponent)
             yield return current;
+    }
+
+    internal static IEnumerable<string> TimelineSignals(Component component)
+    {
+        if (component?.HasInterface(typeof(IAnimationPlayer)) != true ||
+            component.Properties.FirstOrDefault(property => property.Name == nameof(IAnimationPlayer.Clip))?.Value is not AnimationClip clip)
+            return Enumerable.Empty<string>();
+        return clip.Layers.SelectMany(layer => layer.Events).Select(marker => marker.Name).Distinct(StringComparer.Ordinal);
     }
 
     public static string PayloadTypeName(string name)
@@ -147,7 +157,8 @@ internal static class EventGraphModel
                     .Where(signal => !Declarations(component).SelectMany(declaring => declaring.EventGraph.Emitters)
                         .Any(emitter => emitter.Name == signal.Name))
                     .Concat(Declarations(component).SelectMany(declaring => declaring.EventGraph.Emitters)
-                        .Select(emitter => new EventGraphSignal(emitter.Name, ResolvePayloadType(emitter.EventType), false)));
+                        .Select(emitter => new EventGraphSignal(emitter.Name, ResolvePayloadType(emitter.EventType), false)))
+                    .Concat(TimelineSignals(component).Select(name => new EventGraphSignal(name, typeof(TypeOEvent), false)));
         }
         return signals.DistinctBy(SignalKey).OrderBy(signal => signal.Name, StringComparer.Ordinal)
             .ThenBy(signal => signal.EventType.FullName, StringComparer.Ordinal).ToList();

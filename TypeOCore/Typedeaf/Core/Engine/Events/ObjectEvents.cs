@@ -34,7 +34,7 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
                     definition.Property.SetValue(_owner, signal);
                 }
                 signal.Bind(this, definition);
-                _signals[definition.Name] = signal;
+                lock (_signals) _signals[definition.Name] = signal;
             }
             _inputs.Clear();
             foreach (var definition in EventInput.GetDefinitions(_owner.GetType()))
@@ -56,9 +56,29 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
         public EventSignal<T> GetSignal<T>(string name) where T : TypeOEvent
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(name);
-            if (_signals.TryGetValue(name, out var signal) && signal is EventSignal<T> typed)
-                return typed;
+            lock (_signals)
+                if (_signals.TryGetValue(name, out var signal) && signal is EventSignal<T> typed)
+                    return typed;
             throw new InvalidOperationException($"'{_owner.GetType().FullName}' has no initialized EventSignal<{typeof(T).FullName}> property named '{name}'.");
+        }
+
+        /// <summary>Gets or creates an instance-specific local signal with the given name and payload type.</summary>
+        public EventSignal<T> GetOrCreateLocalSignal<T>(string name) where T : TypeOEvent
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            _ = Manager;
+            lock (_signals)
+            {
+                if (_signals.TryGetValue(name, out var existing))
+                {
+                    if (existing is EventSignal<T> typed && !typed.Global) return typed;
+                    throw new InvalidOperationException($"Signal '{name}' already exists with a different payload type or scope.");
+                }
+                var signal = new EventSignal<T>();
+                signal.Bind(this, name, false);
+                _signals.Add(name, signal);
+                return signal;
+            }
         }
 
         internal ObjectEvents(TypeOObject owner)
@@ -131,8 +151,9 @@ namespace TypeOEngine.Typedeaf.Core.Engine.Events
 
         internal void ClearSignals()
         {
-            foreach (var signal in _signals.Values)
-                signal.Local.Clear();
+            lock (_signals)
+                foreach (var signal in _signals.Values)
+                    signal.Local.Clear();
         }
 
         internal void ClearExternalSubscriptions()

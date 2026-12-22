@@ -59,6 +59,10 @@ public sealed class AnimationClip
                     || key.TargetValues.Any(entry => string.IsNullOrWhiteSpace(entry.Key) || entry.Value == null))
                 || layer.Keyframes.Select(key => key.Frame).Distinct().Count() != layer.Keyframes.Count)
                 throw new InvalidOperationException($"Layer '{layer.Name}' has invalid or duplicate keyframes.");
+            if (layer.Events == null || layer.Events.Any(marker => marker == null || marker.Frame < 0
+                    || marker.Frame > EndFrame || string.IsNullOrWhiteSpace(marker.Name))
+                || layer.Events.Select(marker => marker.Frame).Distinct().Count() != layer.Events.Count)
+                throw new InvalidOperationException($"Layer '{layer.Name}' has invalid or duplicate event markers.");
         }
     }
 
@@ -80,6 +84,41 @@ public sealed class AnimationClip
 
     /// <summary>Returns an independent copy suitable for editor undo and property overrides.</summary>
     public AnimationClip Copy() => FromJson(ToJson());
+    /// <summary>Enumerates enabled layer events at a frame, in layer order.</summary>
+    public IEnumerable<AnimationEvent> EventsAt(int frame, Func<AnimationLayer, bool> includeLayer = null) =>
+        Layers.Where(layer => includeLayer?.Invoke(layer) ?? !layer.Disabled)
+            .SelectMany(layer => layer.Events.Where(marker => marker.Frame == frame));
+
+    /// <summary>Enumerates events crossed in forward playback order, including each loop.</summary>
+    public IEnumerable<AnimationEvent> EventsCrossed(double from, double distance, bool loop,
+        Func<AnimationLayer, bool> includeLayer = null)
+    {
+        if (!double.IsFinite(from) || from < 0 || from > EndFrame + 1 ||
+            !double.IsFinite(distance) || distance < 0 || !double.IsFinite(from + distance))
+            throw new ArgumentOutOfRangeException(nameof(distance));
+        var events = Layers.Where(layer => includeLayer?.Invoke(layer) ?? !layer.Disabled)
+            .SelectMany((layer, index) => layer.Events.Select(marker => (marker, index)))
+            .OrderBy(item => item.marker.Frame).ThenBy(item => item.index).ToArray();
+        if (events.Length == 0 || distance == 0) yield break;
+        var end = loop ? from + distance : Math.Min(EndFrame, from + distance);
+        var period = (double)EndFrame + 1;
+        var cycle = 0d;
+        while (cycle <= end)
+        {
+            foreach (var item in events)
+            {
+                var position = cycle + item.marker.Frame;
+                if (position > from && position <= end)
+                    yield return item.marker;
+            }
+            if (!loop) yield break;
+            var next = cycle + period;
+            if (next <= cycle)
+                throw new InvalidOperationException("The playback interval is too large to represent.");
+            cycle = next;
+        }
+    }
+
     /// <summary>Serializes this clip and its pose values.</summary>
     public string ToJson() => JsonSerializer.Serialize(this, SerializationOptions);
     /// <summary>Loads and validates serialized animation data.</summary>
@@ -130,6 +169,17 @@ public sealed class AnimationLayer
     public double Weight { get; set; } = 0.5;
     /// <summary>Gets or sets the recorded poses.</summary>
     public List<AnimationKeyframe> Keyframes { get; set; } = new();
+    /// <summary>Gets or sets the named events emitted at frames in this layer.</summary>
+    public List<AnimationEvent> Events { get; set; } = new();
+}
+
+/// <summary>A named component event emitted at a whole-frame position.</summary>
+public sealed class AnimationEvent
+{
+    /// <summary>Gets or sets the frame at which this event is emitted.</summary>
+    public int Frame { get; set; }
+    /// <summary>Gets or sets the component event signal name.</summary>
+    public string Name { get; set; } = "";
 }
 
 /// <summary>Identifies a direct child and the properties animated by a layer.</summary>

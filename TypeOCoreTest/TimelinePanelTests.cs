@@ -19,6 +19,44 @@ namespace TypeOCoreTest;
 public class TimelinePanelTests
 {
     [Fact]
+    public void EventMarkers_RoundTripMoveAndPreviewOnlyDuringPlayback()
+    {
+        var model = new TimelinePanelViewModel();
+        model.LoadClip(new AnimationClip { EndFrame = 9, FramesPerSecond = 10, Loop = true,
+            Layers = new() { new() { Name = "Enabled" }, new() { Name = "Disabled", Disabled = true } } },
+            new Dictionary<string, Component>());
+        var layer = model.SelectedLayer;
+        model.AddEvent("Footstep");
+        model.CurrentFrame = 4;
+        model.AddEvent("Footstep");
+        model.SelectedLayer = model.Layers[1];
+        model.CurrentFrame = 2;
+        model.AddEvent("Muted");
+        var copy = AnimationClip.FromJson(model.ExportClip().ToJson());
+        Assert.Equal(new[] { "Footstep", "Footstep" }, copy.Layers[0].Events.Select(item => item.Name));
+        model.SelectedLayer = layer;
+        model.SelectEvent(layer, layer.Events[1]);
+        model.MoveEvent(0);
+        Assert.Equal(4, model.SelectedEvent.Frame);
+        model.MoveEvent(7);
+        Assert.Equal(7, model.SelectedEvent.Frame);
+        Assert.Throws<ArgumentOutOfRangeException>(() => model.EndFrame = 6);
+        var emitted = new List<string>();
+        model.PreviewEvents += emitted.AddRange;
+        model.SelectFrame(0);
+        Assert.Empty(emitted);
+        model.TogglePlayback();
+        model.Advance(1.0);
+        Assert.Equal(new[] { "Footstep", "Footstep", "Footstep" }, emitted);
+        model.Pause();
+        model.PreviewEventsEnabled = false;
+        model.SelectFrame(0);
+        model.TogglePlayback();
+        model.Advance(1.0);
+        Assert.Equal(3, emitted.Count);
+    }
+
+    [Fact]
     public void ActiveLayer_IsExplicitBatchedAndPreservesSelectedKeysAndOtherLayerSettings()
     {
         var clip = new AnimationClip { Layers = new()
@@ -585,9 +623,9 @@ public class TimelinePanelTests
                     window.UpdateLayout();
                 }
                 Assert.Equal(new[] { "Start", "Previous", "Next", "Play" },
-                    toolbar.Children.OfType<Button>().Where(button => button is not CheckBox).Select(AutomationProperties.GetName));
+                    toolbar.Children.OfType<Button>().Where(button => button is not Avalonia.Controls.Primitives.ToggleButton).Select(AutomationProperties.GetName));
                 Assert.Equal("Play", AutomationProperties.GetName(toolbar.Children.Last()));
-                Assert.All(toolbar.Children.OfType<Button>().Where(button => button is not CheckBox), button =>
+                Assert.All(toolbar.Children.OfType<Button>().Where(button => button is not Avalonia.Controls.Primitives.ToggleButton), button =>
                     Assert.NotNull(Assert.IsType<PathIcon>(button.Content).Data));
                 Click("Add layer");
                 Layout();
@@ -713,6 +751,10 @@ public class TimelinePanelTests
             try
             {
                 var loop = Assert.Single(control.Children.OfType<CheckBox>());
+                var preview = Assert.Single(control.Children.OfType<Avalonia.Controls.Primitives.ToggleButton>(),
+                    button => button.Name == "PreviewEventsToggle");
+                preview.IsChecked = false;
+                Assert.False(model.PreviewEventsEnabled);
                 loop.IsChecked = true;
                 Assert.True(model.Loop);
                 model.Loop = false;
@@ -749,8 +791,9 @@ public class TimelinePanelTests
                 window.MouseUp(thumbCenter + new Vector(10, 0), MouseButton.Left, RawInputModifiers.None);
                 Assert.InRange(model.PixelsPerFrame, 20.01, 40);
                 var interpolate = Assert.Single(timeline.Children.OfType<CheckBox>());
-                var add = Assert.Single(timeline.Children.OfType<Button>(), button => button is not CheckBox);
+                var add = Assert.Single(timeline.Children.OfType<Button>(), button => button.Name == "AddKeyframeButton");
                 Assert.Equal("AddKeyframeButton", add.Name);
+                Assert.Single(timeline.Children.OfType<Button>(), button => button.Name == "AddEventButton");
                 Assert.NotNull(Assert.IsType<PathIcon>(add.Content).Data);
                 Assert.Equal("Add keyframe", AutomationProperties.GetName(add));
                 Assert.False(add.IsEnabled);

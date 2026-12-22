@@ -13,4 +13,6 @@ public sealed class AnimationPreviewHook : Hook
     public int? Frame { get; set; }
     /// <summary>Gets or sets the corresponding display preview request identifier.</summary>
     public Guid RequestId { get; set; }
+    /// <summary>Gets or sets events crossed during playback, never during scrubbing.</summary>
+    public IReadOnlyList<string> Events { get; set; }
 }

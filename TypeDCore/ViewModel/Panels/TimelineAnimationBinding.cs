@@ -3,6 +3,7 @@ using Avalonia.Threading;
 using TypeD.Models.Data;
 using TypeD.Models.Data.Hooks;
 using TypeD.Models.Interfaces;
+using TypeD.Models.Providers.Interfaces;
 using TypeDCore.Models.Data.Hooks;
 using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Entities;
@@ -21,6 +22,8 @@ internal sealed class TimelineAnimationBinding : IDisposable
     private readonly IEditorCommandRegistry _commands;
     private readonly ILogModel _log;
     private readonly INodeSelectionModel _selection;
+    private readonly IResourceModel _resources;
+    private readonly TimelineEventContracts _eventContracts;
     private readonly Func<bool> _canUseShortcuts;
     private readonly List<IDisposable> _commandRegistrations = new();
     private readonly Action<CommandPaletteContextHook> _captureCommandContext;
@@ -33,6 +36,8 @@ internal sealed class TimelineAnimationBinding : IDisposable
     internal TimelineAnimationBinding(Project project, IResourceModel resources, TimelinePanelViewModel model, Func<bool> canUseShortcuts)
     {
         _project = project;
+        _resources = resources;
+        _eventContracts = new TimelineEventContracts(project, resources);
         _model = model;
         _hooks = resources.Get<IHookModel>();
         _commands = resources.Get<IEditorCommandRegistry>();
@@ -41,6 +46,7 @@ internal sealed class TimelineAnimationBinding : IDisposable
         _model.CapturePose = Capture;
         _model.Edited += Save;
         _model.Changed += Preview;
+        _model.PreviewEvents += EmitPreviewEvents;
         _hooks.AddHook<ComponentFocusHook>(Focused);
         _hooks.AddHook<OpenComponentHook>(Opened);
         _hooks.AddHook<CloseComponentHook>(Closed);
@@ -81,6 +87,7 @@ internal sealed class TimelineAnimationBinding : IDisposable
         _hooks.RemoveHook(_captureCommandContext);
         _model.Edited -= Save;
         _model.Changed -= Preview;
+        _model.PreviewEvents -= EmitPreviewEvents;
         _model.CapturePose = null;
         _hooks.RemoveHook<ComponentFocusHook>(Focused);
         _hooks.RemoveHook<OpenComponentHook>(Opened);
@@ -230,14 +237,21 @@ internal sealed class TimelineAnimationBinding : IDisposable
         if (_animation == null || _loading) return;
         var property = ClipProperty();
         var clip = _model.ExportClip();
+        var previous = ReadClip();
         _editing = true;
         try
         {
-            if (!_commands.Execute("component.change-property", new ChangePropertyCommandData
+            var changes = _eventContracts.Prepare(_animation, previous, clip);
+            if (changes.Count == 0)
             {
-                Project = _project, Component = _animation, Property = property, Value = clip
-            }))
-                throw new InvalidOperationException("The animation is read-only or the property change command is unavailable.");
+                if (!_commands.Execute("component.change-property", new ChangePropertyCommandData
+                {
+                    Project = _project, Component = _animation, Property = property, Value = clip
+                }))
+                    throw new InvalidOperationException("The animation is read-only or the property change command is unavailable.");
+            }
+            else
+                SaveWithEvents(_animation, property, previous, clip, changes);
             _model.Status = $"Editing {_animation.Name}. Animation changes participate in project save and undo/redo.";
         }
         catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or JsonException or NotSupportedException)
@@ -249,6 +263,48 @@ internal sealed class TimelineAnimationBinding : IDisposable
         Preview();
     }
 
+    internal void ValidateEventName(string name)
+    {
+            if (_animation == null || _animation.ReadOnly || _animation.IsPropertyReadOnly(ClipProperty()))
+                throw new InvalidOperationException("The animation is read-only.");
+            var clip = _model.ExportClip();
+            var layer = _model.Layers.IndexOf(_model.SelectedLayer);
+            if (layer < 0) throw new InvalidOperationException("Select an animation layer.");
+            clip.Layers[layer].Events.Add(new AnimationEvent { Name = name, Frame = _model.CurrentFrame });
+            clip.Validate();
+            _eventContracts.Prepare(_animation, ReadClip(), clip);
+    }
+
+    private void SaveWithEvents(Component animation, Property property, AnimationClip before, AnimationClip after,
+        List<TimelineEventContracts.Change> changes)
+    {
+            if (animation.ReadOnly || animation.IsPropertyReadOnly(property))
+                throw new InvalidOperationException("The animation is read-only.");
+            var root = animation;
+            while (root.ParentComponent != null) root = root.ParentComponent;
+            var provider = _resources.Get<IComponentProvider>();
+            var projectModel = _resources.Get<IProjectModel>();
+            var history = _resources.Get<ICommandHistoryModel>();
+            void Apply(AnimationClip value, bool useAfter)
+            {
+                _eventContracts.Apply(changes, useAfter);
+                property.Value = value;
+                _hooks.Shoot(new PropertyChangedHook { Component = animation, Property = property });
+                provider.Save(_project, root);
+                _eventContracts.Save(changes);
+                if (changes.All(change => !ReferenceEquals(change.Component, root)))
+                    projectModel.SaveCode(root.Template.Code);
+            }
+            try { Apply(after, true); }
+            catch
+            {
+                Apply(before, false);
+                throw;
+            }
+            history.Record("Edit animation events", $"Edit events in {animation.FullName}",
+                () => Apply(before, false), () => Apply(after, true));
+    }
+
     private void Preview()
     {
         if (_animation != null && !_loading && !_disposed && _previewEnabled)
@@ -257,6 +313,16 @@ internal sealed class TimelineAnimationBinding : IDisposable
             _hooks.Shoot(new PropertyPreviewHook { Project = _project, Source = _animation, RequestId = requestId, Active = true });
             _hooks.Shoot(new AnimationPreviewHook { Project = _project, Component = _animation, Frame = _model.CurrentFrame, RequestId = requestId });
         }
+    }
+
+    private void EmitPreviewEvents(IReadOnlyList<string> names)
+    {
+            if (_animation == null || !_previewEnabled || _disposed) return;
+            _hooks.Shoot(new AnimationPreviewHook
+            {
+                Project = _project, Component = _animation, Frame = _model.CurrentFrame,
+                RequestId = Guid.NewGuid(), Events = names
+            });
     }
 
     private void PropertyChanged(PropertyChangedHook hook)

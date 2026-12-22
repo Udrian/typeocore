@@ -14,11 +14,13 @@ internal sealed class TimelineSurface : Control
     internal const double LayerHeight = 36;
     private IPointer _dragging;
     private bool _movingKeyframe;
+    private bool _movingEvent;
     private readonly TimelinePanelViewModel viewModel;
     private readonly Action<Action> _edit;
     private Rect? _viewport;
     private static readonly IBrush SelectionBrush = new SolidColorBrush(Color.Parse("#304080C0"));
     private static readonly IBrush MarkerBrush = new SolidColorBrush(Color.Parse("#E4B85A"));
+    private static readonly IBrush EventBrush = new SolidColorBrush(Color.Parse("#D47FE5"));
     private static readonly Pen GridPen = new(new SolidColorBrush(Color.Parse("#50808080")));
     private static readonly Pen PlayheadPen = new(new SolidColorBrush(Color.Parse("#ED6969")), 2);
     private static readonly Pen InterpolationPen = new(new SolidColorBrush(Color.Parse("#55C8BD")), 4);
@@ -92,21 +94,32 @@ internal sealed class TimelineSurface : Control
                 context.DrawGeometry(selected ? Brushes.White : MarkerBrush, null, geometry);
                 if (layer.Poses.TryGetValue(frame, out var pose) && pose.Locked) lockedMarkers.Add(center);
             }
+            foreach (var marker in layer.Events)
+            {
+                if (X(marker.Frame) + 5 < viewport.Left || X(marker.Frame) - 5 > viewport.Right) continue;
+                var center = new Point(X(marker.Frame), top + LayerHeight - 6);
+                context.FillRectangle(ReferenceEquals(marker, viewModel.SelectedEvent) ? Brushes.White : EventBrush,
+                    new Rect(center.X - 4, center.Y - 4, 8, 8));
+            }
         }
         context.DrawLine(PlayheadPen, new Point(X(viewModel.CurrentFrame), 0),
             new Point(X(viewModel.CurrentFrame), Bounds.Height));
         foreach (var center in lockedMarkers) context.DrawEllipse(Brushes.Black, null, center, 2, 2);
     }
 
-    internal (TimelineLayer Layer, int? Keyframe, int Frame) HitTestTimeline(Point point)
+    internal (TimelineLayer Layer, int? Keyframe, int Frame, TypeOEngine.Typedeaf.Core.Entities.Drawables.AnimationEvent Event) HitTestTimeline(Point point)
     {
         var index = (int)Math.Floor((point.Y - RulerHeight) / LayerHeight);
         var layer = index >= 0 && index < viewModel.Layers.Count ? viewModel.Layers[index] : null;
-        var keyframe = layer != null && Math.Abs(point.Y - (RulerHeight + (index + 0.5) * LayerHeight)) <= 10
+        var marker = layer != null && Math.Abs(point.Y - (RulerHeight + (index + 1) * LayerHeight - 6)) <= 5
+            ? layer.Events.Where(item => Math.Abs(X(item.Frame) - point.X) <= 6)
+                .OrderBy(item => Math.Abs(X(item.Frame) - point.X)).FirstOrDefault()
+            : null;
+        var keyframe = marker == null && layer != null && Math.Abs(point.Y - (RulerHeight + (index + 0.5) * LayerHeight)) <= 10
             ? layer.Keyframes.Where(frame => Math.Abs(X(frame) - point.X) <= 8)
                 .OrderBy(frame => Math.Abs(X(frame) - point.X)).Cast<int?>().FirstOrDefault()
             : null;
-        return (layer, keyframe, FrameAt(point.X));
+        return (layer, keyframe, FrameAt(point.X), marker);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -116,17 +129,23 @@ internal sealed class TimelineSurface : Control
         Focus();
         var hit = HitTestTimeline(e.GetPosition(this));
         _movingKeyframe = false;
+        _movingEvent = false;
         viewModel.Pause();
         if (hit.Layer != null)
         {
             viewModel.SelectedLayer = hit.Layer;
-            if (hit.Keyframe.HasValue)
+            if (hit.Event != null)
+            {
+                viewModel.SelectEvent(hit.Layer, hit.Event);
+                _movingEvent = true;
+            }
+            else if (hit.Keyframe.HasValue)
             {
                 viewModel.SelectKeyframe(hit.Layer, hit.Keyframe.Value);
                 _movingKeyframe = true;
             }
         }
-        if (!_movingKeyframe) viewModel.SelectFrame(hit.Frame);
+        if (!_movingKeyframe && !_movingEvent) viewModel.SelectFrame(hit.Frame);
         _dragging = e.Pointer;
         e.Pointer.Capture(this);
         e.Handled = true;
@@ -137,7 +156,8 @@ internal sealed class TimelineSurface : Control
         base.OnPointerMoved(e);
         if (!ReferenceEquals(_dragging, e.Pointer)) return;
         var frame = FrameAt(e.GetPosition(this).X);
-        if (_movingKeyframe) _edit(() => viewModel.MoveKeyframe(frame));
+        if (_movingEvent) _edit(() => viewModel.MoveEvent(frame));
+        else if (_movingKeyframe) _edit(() => viewModel.MoveKeyframe(frame));
         else viewModel.CurrentFrame = frame;
         e.Handled = true;
     }
@@ -164,13 +184,15 @@ internal sealed class TimelineSurface : Control
         if (e.Key == Key.Delete && e.KeyModifiers == KeyModifiers.None)
         {
             viewModel.Pause();
-            _edit(viewModel.RemoveKeyframe);
+            _edit(viewModel.SelectedEvent != null ? viewModel.RemoveEvent : viewModel.RemoveKeyframe);
         }
         else if (e.Key is Key.Left or Key.Right)
         {
             viewModel.Pause();
             var direction = e.Key == Key.Left ? -1 : 1;
-            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && viewModel.SelectedKeyframe.HasValue)
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && viewModel.SelectedEvent != null)
+                _edit(() => viewModel.MoveEvent(viewModel.SelectedEvent.Frame + direction));
+            else if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && viewModel.SelectedKeyframe.HasValue)
                 _edit(() => viewModel.MoveKeyframe(viewModel.SelectedKeyframe.Value + direction));
             else viewModel.Step(direction);
         }

@@ -12,6 +12,8 @@ public interface IAnimationPlayer
     void PrepareAnimation();
     /// <summary>Sets the preview frame, or releases editor time control when null.</summary>
     void SetPreviewFrame(int? frame);
+    /// <summary>Emits named events during explicit editor preview playback.</summary>
+    void EmitPreviewEvents(IReadOnlyList<string> names) { }
     /// <summary>Updates a child's designer base value while the editor controls preview.</summary>
     void SetPreviewBaseValue(TypeOObject child, string propertyName, object value) { }
     /// <summary>Gets whether a direct child belongs to an enabled animation layer.</summary>

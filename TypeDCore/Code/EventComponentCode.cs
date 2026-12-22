@@ -221,7 +221,13 @@ public abstract partial class EventComponentCode : ComponentTypeCode
             else if (connection.Source == EventGraph.GlobalKey)
                 Writer.AddLine($"Events.SubscribeGlobal<{eventType}>({signalName}, e => {{ {call} }});");
             else
-                Writer.AddLine($"Events.SubscribeTo<{eventType}>({Reference(connection.Source)}.Events.GetSignal<{eventType}>({signalName}), e => {{ {call} }});");
+            {
+                var source = EventGraphModel.FindComponent(Component, connection.Source);
+                var getter = EventGraphModel.TimelineSignals(source).Contains(signal.Name, StringComparer.Ordinal)
+                    && signal.EventType == typeof(TypeOEngine.Typedeaf.Core.Engine.Events.TypeOEvent)
+                    ? "GetOrCreateLocalSignal" : "GetSignal";
+                Writer.AddLine($"Events.SubscribeTo<{eventType}>({Reference(connection.Source)}.Events.{getter}<{eventType}>({signalName}), e => {{ {call} }});");
+            }
         }
     }
 

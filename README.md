@@ -69,6 +69,16 @@ hold until the next pose. Different point counts also hold. A teal connector
 between diamonds marks an interpolated span; no connector means the pose holds.
 The final keyframe has no outgoing span.
 
+Use **Add event** on the selected layer to place a named event at the playhead.
+Events appear as output ports in the Graph panel and can trigger inputs such as
+Sound's **Play**. Event markers can be selected, dragged, or deleted like
+keyframes; multiple markers may use the same name. Disabled layers do not emit
+their events. Events on an instance of a built-in animation type belong to that
+instance, while events on an editable animation type are declared on that type.
+The **Preview events** toggle controls emission during timeline playback;
+scrubbing does not emit events. Build and reload the project after changing
+graph connections so the viewer uses the updated generated connections.
+
 Layer order determines how overlapping properties are combined, not drawable
 stacking. Later enabled layers override earlier layers by default. In the
 **Animation blending...** dialog, enable **Blend overlapping values** and set a
@@ -80,8 +90,8 @@ Existing single-child clips are migrated when loaded; their old layer-driven
 draw order and automatic pre-keyframe hiding are no longer applied.
 
 The **Animation Control** toolbar group contains the **Start**, **Previous**, **Next**,
-and **Play / Pause** icons, plus **Loop**. **Play / Pause** stays at the right.
-The **Animation Timeline** group contains **Interpolate** and an **Add keyframe** icon.
+and **Play / Pause** icons, plus **Loop** and **Preview events**. **Play / Pause** stays at the right.
+The **Animation Timeline** group contains **Interpolate**, **Add keyframe**, and **Add event**.
 Both groups default to the top of the Timeline panel and can be moved using the
 standard toolbar layout controls. Remove keyframes through their context menu or **Delete**.
 The compact, right-aligned status bar contains editable **Frame**, **End**, and **FPS**

@@ -20,12 +20,161 @@ using TypeDCore.View.Panels;
 using TypeDCore.ViewModel.Panels;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 
 namespace TypeOCoreTest;
 
 [Collection("EditorStaticResources")]
 public class TimelineAnimationBindingTests
 {
+    [Fact]
+    public async Task BuiltInAnimationInstance_UsesInstanceSignalsAndUndoRemovesOnlyItsConnections()
+    {
+        await AvaloniaTestSession.Run(() =>
+        {
+            var project = ComponentCreationTests.MakeProject();
+            var root = new Component
+            {
+                ClassName = "Owner", Namespace = "Game",
+                BaseInheritedComponent = CoreComponent.EntityComponent(), Template = new EntityComponentTemplate()
+            };
+            typeof(TypeD.Components.ComponentTemplate).GetProperty("Component").SetValue(root.Template, root);
+            root.Template.Init();
+            var definition = new Component
+            {
+                ClassName = "BuiltinAnimation", Namespace = "Engine", ReadOnly = true,
+                BaseInheritedComponent = CoreComponent.EntityComponent(), Template = new EntityComponentTemplate(),
+                Interfaces = new() { typeof(IAnimationPlayer) }
+            };
+            var animation = new Component
+            {
+                ClassName = definition.ClassName, Namespace = definition.Namespace,
+                BaseInheritedComponent = definition.BaseInheritedComponent, Template = new EntityComponentTemplate(),
+                Interfaces = new() { typeof(IAnimationPlayer) }
+            };
+            animation.ID = "animation";
+            var property = new Property { Name = "Clip", Type = typeof(AnimationClip),
+                Value = new AnimationClip { Layers = new() { new() { Name = "Main" } } } };
+            animation.Properties.Add(property);
+            root.Children.Add(animation);
+            typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(animation, root);
+            var hooks = (IHookModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.HookModel", true));
+            var history = (ICommandHistoryModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.CommandHistoryModel", true));
+            var registry = Proxy<IEditorCommandRegistry>((method, _) =>
+                method.Name == nameof(IEditorCommandRegistry.Register) ? new EmptyDisposable() : null);
+            var provider = Proxy<IComponentProvider>((method, _) => method.Name switch
+            {
+                nameof(IComponentProvider.ListAll) => new List<Component> { root },
+                nameof(IComponentProvider.Load) => definition,
+                _ => null
+            });
+            var errors = new List<string>();
+            var resources = Proxy<IResourceModel>((method, _) =>
+            {
+                var type = method.GetGenericArguments()[0];
+                if (type == typeof(IHookModel)) return hooks;
+                if (type == typeof(IEditorCommandRegistry)) return registry;
+                if (type == typeof(ICommandHistoryModel)) return history;
+                if (type == typeof(IComponentProvider)) return provider;
+                if (type == typeof(INodeSelectionModel)) return Proxy<INodeSelectionModel>((_, _) => null);
+                if (type == typeof(IProjectModel)) return Proxy<IProjectModel>((_, _) => null);
+                if (type == typeof(ILogModel)) return Proxy<ILogModel>((method, args) =>
+                {
+                    if (method.Name == nameof(ILogModel.Log)) errors.Add((string)args[0]);
+                    return null;
+                });
+                throw new InvalidOperationException(type.Name);
+            });
+            using var panel = new TimelinePanel(project, resources);
+            hooks.Shoot(new ComponentFocusHook { Project = project, Component = animation });
+            var model = Assert.IsType<TimelinePanelViewModel>(panel.DataContext);
+            model.AddEvent("Footstep");
+            Assert.Empty(errors);
+            Assert.Empty(definition.EventGraph.Emitters);
+            Assert.Single(Assert.IsType<AnimationClip>(property.Value).Layers[0].Events);
+            var graphModel = typeof(CoreComponent).Assembly.GetType("TypeDCore.Code.EventGraphModel", true);
+            var signals = (System.Collections.IEnumerable)graphModel.GetMethod("Signals").Invoke(null, new object[] { root, "animation", project });
+            Assert.Contains(signals.Cast<object>(), signal =>
+                (string)signal.GetType().GetProperty("Name").GetValue(signal) == "Footstep");
+            root.EventGraph.Connections.Add(new EventConnection
+            {
+                Source = "animation", Signal = "Footstep", EventType = typeof(TypeOEvent).FullName
+            });
+            root.EventGraph.Connections.Add(new EventConnection
+            {
+                Source = "other", Signal = "Footstep", EventType = typeof(TypeOEvent).FullName
+            });
+            model.RemoveEvent();
+            Assert.Equal("other", Assert.Single(root.EventGraph.Connections).Source);
+            Assert.True(history.Undo());
+            Assert.Equal(2, root.EventGraph.Connections.Count);
+            Assert.Single(Assert.IsType<AnimationClip>(property.Value).Layers[0].Events);
+            Assert.True(history.Redo());
+            Assert.Equal("other", Assert.Single(root.EventGraph.Connections).Source);
+            Assert.Empty(errors);
+        });
+    }
+
+    [Fact]
+    public async Task TimelineEvents_UpdateGraphAndUndoTogether()
+    {
+        await AvaloniaTestSession.Run(() =>
+        {
+            var project = ComponentCreationTests.MakeProject();
+            var animation = new Component
+            {
+                ClassName = "Animation", Namespace = "Game",
+                BaseInheritedComponent = CoreComponent.EntityComponent(),
+                Template = new EntityComponentTemplate(), Interfaces = new() { typeof(IAnimationPlayer) }
+            };
+            typeof(TypeD.Components.ComponentTemplate).GetProperty("Component").SetValue(animation.Template, animation);
+            animation.Template.Init();
+            var property = new Property { Name = "Clip", Type = typeof(AnimationClip),
+                Value = new AnimationClip { Layers = new() { new() { Name = "Main" } } } };
+            animation.Properties.Add(property);
+            var hooks = (IHookModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.HookModel", true));
+            var history = (ICommandHistoryModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.CommandHistoryModel", true));
+            var registry = Proxy<IEditorCommandRegistry>((method, _) =>
+                method.Name == nameof(IEditorCommandRegistry.Register) ? new EmptyDisposable() : null);
+            var provider = Proxy<IComponentProvider>((method, _) =>
+                method.Name == nameof(IComponentProvider.ListAll) ? new List<Component> { animation } : null);
+            var resources = Proxy<IResourceModel>((method, _) =>
+            {
+                var type = method.GetGenericArguments()[0];
+                if (type == typeof(IHookModel)) return hooks;
+                if (type == typeof(IEditorCommandRegistry)) return registry;
+                if (type == typeof(ICommandHistoryModel)) return history;
+                if (type == typeof(IComponentProvider)) return provider;
+                if (type == typeof(INodeSelectionModel)) return Proxy<INodeSelectionModel>((_, _) => null);
+                if (type == typeof(IProjectModel)) return Proxy<IProjectModel>((_, _) => null);
+                if (type == typeof(ILogModel)) return Proxy<ILogModel>((_, _) => null);
+                throw new InvalidOperationException(type.Name);
+            });
+            using var panel = new TimelinePanel(project, resources);
+            hooks.Shoot(new ComponentFocusHook { Project = project, Component = animation });
+            var model = Assert.IsType<TimelinePanelViewModel>(panel.DataContext);
+            model.AddEvent("Footstep");
+            Assert.True(Assert.Single(animation.EventGraph.Emitters).TimelineOwned);
+            Assert.Equal("Footstep", Assert.Single(Assert.IsType<AnimationClip>(property.Value).Layers[0].Events).Name);
+            Assert.True(history.Undo());
+            Assert.Empty(animation.EventGraph.Emitters);
+            Assert.Empty(Assert.IsType<AnimationClip>(property.Value).Layers[0].Events);
+            Assert.True(history.Redo());
+            Assert.Single(animation.EventGraph.Emitters);
+            animation.EventGraph.Connections.Add(new EventConnection
+            {
+                Source = EventGraph.SelfKey, Signal = "Footstep", EventType = typeof(TypeOEvent).FullName
+            });
+            model.SelectEvent(model.SelectedLayer, Assert.Single(model.SelectedLayer.Events));
+            model.RemoveEvent();
+            Assert.Empty(animation.EventGraph.Emitters);
+            Assert.Empty(animation.EventGraph.Connections);
+            Assert.True(history.Undo());
+            Assert.Single(animation.EventGraph.Emitters);
+            Assert.Equal("Footstep", Assert.Single(animation.EventGraph.Connections).Signal);
+        });
+    }
+
     [Fact]
     public async Task Timeline_RecordsSavedPosesSupportsUndoAndReopensWithoutLosingData()
     {

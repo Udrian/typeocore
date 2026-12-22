@@ -16,6 +16,7 @@ using Avalonia.VisualTree;
 using TypeDCore.ViewModel.Panels;
 using TypeD.Models.Data;
 using TypeD.Models.Interfaces;
+using TypeD.Helpers;
 using TypeDCore.Models.Data.Hooks;
 
 namespace TypeDCore.View.Panels;
@@ -98,6 +99,13 @@ public partial class TimelinePanel : UserControl, IDisposable
             Source = _viewModel, Mode = BindingMode.TwoWay
         });
         toolbar.Children.Add(loop);
+        var previewEvents = new ToggleButton { Name = "PreviewEventsToggle", Content = "Preview events", Margin = new Thickness(4, 0) };
+        previewEvents.Bind(ToggleButton.IsCheckedProperty, new Binding(nameof(TimelinePanelViewModel.PreviewEventsEnabled))
+        {
+            Source = _viewModel, Mode = BindingMode.TwoWay
+        });
+        ToolTip.SetTip(previewEvents, "Emit animation events during timeline playback");
+        toolbar.Children.Add(previewEvents);
         var (play, playIcon) = AddToolbarButton(toolbar, "PlayPauseButton", "Play", "Play",
             "M8,5 L19,12 L8,19 Z", TogglePlayback);
         playIcon.Bind(PathIcon.DataProperty, new Binding(nameof(TimelinePanelViewModel.IsPlaying))
@@ -130,6 +138,10 @@ public partial class TimelinePanel : UserControl, IDisposable
             "M9,3 L17,12 L9,21 L1,12 Z M19,2 H21 V5 H24 V7 H21 V10 H19 V7 H16 V5 H19 Z",
             () => Edit(_viewModel.AddKeyframe));
         add.Bind(IsEnabledProperty, new Binding(nameof(TimelinePanelViewModel.HasSelectedLayer)));
+        var (addEvent, _) = AddToolbarButton(toolbar, "AddEventButton", "Add event", "Add event",
+            "M3,4 H16 V17 H3 Z M18,2 H20 V5 H23 V7 H20 V10 H18 V7 H15 V5 H18 Z",
+            () => AddEvent_Click(null, null));
+        addEvent.Bind(IsEnabledProperty, new Binding(nameof(TimelinePanelViewModel.IsAnimationBound)));
         _toolbars.Add(toolbar);
         return toolbar;
     }
@@ -363,6 +375,67 @@ public partial class TimelinePanel : UserControl, IDisposable
     private void AddKeyframe_Click(object sender, RoutedEventArgs e) => Edit(_viewModel.AddKeyframe);
     private void RemoveKeyframe_Click(object sender, RoutedEventArgs e) => Edit(_viewModel.RemoveKeyframe);
 
+    private async void AddEvent_Click(object sender, RoutedEventArgs e)
+    {
+        var layer = _viewModel.SelectedLayer;
+        var frame = _viewModel.CurrentFrame;
+        if (layer == null || !_viewModel.IsAnimationBound || TopLevel.GetTopLevel(this) is not Window owner)
+        {
+            Edit(() => throw new InvalidOperationException("Select an animation layer before adding an event."));
+            return;
+        }
+        var name = new TextBox { Name = "TimelineEventName", Watermark = "Event name" };
+        var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
+        var confirm = new Button { Name = "ConfirmTimelineEvent", Content = "Add", IsDefault = true };
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(confirm);
+        var content = new StackPanel { Margin = new Thickness(16), Spacing = 8 };
+        content.Children.Add(new TextBlock { Text = $"Event name at frame {frame}" });
+        content.Children.Add(name);
+        content.Children.Add(error);
+        content.Children.Add(buttons);
+        var dialog = new Window
+        {
+            Title = "Add animation event", Width = 400, SizeToContent = SizeToContent.Height,
+            CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = content
+        };
+        cancel.Click += (_, _) => dialog.Close(false);
+        confirm.Click += (_, _) =>
+        {
+            var value = name.Text?.Trim();
+            if (string.IsNullOrEmpty(value) || CSharpIdentifier.Sanitize(value) != value)
+            {
+                error.Text = "Enter a valid C# event name.";
+                return;
+            }
+            if (!ReferenceEquals(_viewModel.SelectedLayer, layer) || _viewModel.CurrentFrame != frame ||
+                layer.Events.Any(marker => marker.Frame == frame))
+            {
+                error.Text = "The selected layer or frame changed, or already contains an event.";
+                return;
+            }
+            try
+            {
+                _binding?.ValidateEventName(value);
+                _viewModel.AddEvent(value);
+                if (!ReferenceEquals(_viewModel.SelectedLayer, layer) ||
+                    !layer.Events.Any(marker => marker.Frame == frame && marker.Name == value))
+                {
+                    error.Text = _viewModel.Status;
+                    return;
+                }
+                dialog.Close(true);
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
+            {
+                error.Text = exception.Message;
+            }
+        };
+        await dialog.ShowDialog<bool>(owner);
+    }
+
     private void LayerName_GotFocus(object sender, RoutedEventArgs e)
     {
         if (sender is TextBox { DataContext: TimelineLayer layer }) _viewModel.SelectedLayer = layer;
@@ -438,13 +511,23 @@ public partial class TimelinePanel : UserControl, IDisposable
         _viewModel.Pause();
         var hit = _surface.HitTestTimeline(point);
         if (hit.Layer != null) _viewModel.SelectedLayer = hit.Layer;
-        if (hit.Keyframe.HasValue) _viewModel.SelectKeyframe(hit.Layer, hit.Keyframe.Value);
+        if (hit.Event != null) _viewModel.SelectEvent(hit.Layer, hit.Event);
+        else if (hit.Keyframe.HasValue) _viewModel.SelectKeyframe(hit.Layer, hit.Keyframe.Value);
         else _viewModel.SelectFrame(hit.Frame);
 
         var items = new List<Control>();
         var add = new MenuItem { Header = "Add keyframe", IsEnabled = _viewModel.HasSelectedLayer };
         add.Click += AddKeyframe_Click;
         items.Add(add);
+        var addEvent = new MenuItem { Header = "Add event...", IsEnabled = _viewModel.IsAnimationBound && _viewModel.HasSelectedLayer };
+        addEvent.Click += AddEvent_Click;
+        items.Add(addEvent);
+        if (hit.Event != null)
+        {
+            var removeEvent = new MenuItem { Header = $"Remove event '{hit.Event.Name}'" };
+            removeEvent.Click += (_, _) => Edit(_viewModel.RemoveEvent);
+            items.Add(removeEvent);
+        }
         if (hit.Keyframe.HasValue)
         {
             var remove = new MenuItem { Header = "Remove keyframe", IsEnabled = _viewModel.CanRemoveKeyframe };
