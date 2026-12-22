@@ -318,6 +318,23 @@ public class TimelineAnimationBindingTests
                 var originalName = model.SelectedLayer.Name;
                 LayerMenu(model.SelectedLayer, "Add layer");
                 var extra = model.SelectedLayer;
+                var beforeActive = history.Entries.Count;
+                LayerMenu(model.Layers[0], "Set active layer");
+                Assert.Equal(new[] { false, true }, model.Layers.Select(layer => layer.Disabled));
+                Assert.Equal(beforeActive + 1, history.Entries.Count);
+                Assert.Equal(new[] { false, true }, Assert.IsType<AnimationClip>(clipProperty.Value).Layers.Select(layer => layer.Disabled));
+                Assert.True(history.Undo());
+                Assert.Equal(new[] { true, false }, model.Layers.Select(layer => layer.Disabled));
+                Assert.True(history.Redo());
+                Assert.Equal(new[] { false, true }, model.Layers.Select(layer => layer.Disabled));
+                model.SelectedLayer = model.Layers[1];
+                panel.FindControl<Button>("SetActiveLayerButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(new[] { true, false }, model.Layers.Select(layer => layer.Disabled));
+                Assert.True(history.Undo());
+                Assert.Equal(new[] { false, true }, model.Layers.Select(layer => layer.Disabled));
+                Assert.True(history.Undo());
+                Assert.Equal(new[] { true, false }, model.Layers.Select(layer => layer.Disabled));
+                extra = model.Layers[1];
                 window.UpdateLayout();
                 var grip = panel.GetVisualDescendants().OfType<Border>()
                     .Single(border => border.Name == "LayerDragHandle" && ReferenceEquals(border.DataContext, extra));

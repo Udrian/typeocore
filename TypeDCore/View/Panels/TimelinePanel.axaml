@@ -8,9 +8,12 @@
         <Grid ColumnDefinitions="200,*,240">
             <ScrollViewer x:Name="LayersScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                 <StackPanel>
-                    <Grid Height="32" ColumnDefinitions="*,Auto" Margin="8,0,4,0">
+                    <Grid Height="32" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4" Margin="8,0,4,0">
                         <TextBlock Text="Layers" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <Button Grid.Column="1" x:Name="AddLayerButton" Content="+" Click="AddLayer_Click"
+                        <Button Grid.Column="1" x:Name="SetActiveLayerButton" Content="Set active" Click="SetActiveLayer_Click"
+                                IsEnabled="{Binding HasSelectedLayer}" ToolTip.Tip="Enable the selected layer and disable all others"
+                                AutomationProperties.Name="Set active layer" Padding="4,0" MinHeight="0" Height="26"/>
+                        <Button Grid.Column="2" x:Name="AddLayerButton" Content="+" Click="AddLayer_Click"
                                 IsEnabled="{Binding CanAddLayer}" ToolTip.Tip="Add layer"
                                 AutomationProperties.Name="Add layer" Padding="6,0" MinHeight="0" Height="26"/>
                     </Grid>

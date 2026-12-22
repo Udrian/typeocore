@@ -312,6 +312,7 @@ public partial class TimelinePanel : UserControl, IDisposable
 
     private void RemoveTarget_Click(object sender, RoutedEventArgs e) => Edit(_viewModel.RemoveTarget);
     private void RemoveLayer_Click(object sender, RoutedEventArgs e) => Edit(_viewModel.RemoveLayer);
+    private void SetActiveLayer_Click(object sender, RoutedEventArgs e) => Edit(_viewModel.SetActiveLayer);
     private void ToggleLayer_Click(object sender, RoutedEventArgs e) => Edit(() =>
     {
         if (_viewModel.SelectedLayer is { } layer) layer.Disabled = !layer.Disabled;
@@ -420,7 +421,9 @@ public partial class TimelinePanel : UserControl, IDisposable
         toggle.Click += ToggleLayer_Click;
         var blend = new MenuItem { Header = "Animation blending...", IsEnabled = _viewModel.HasSelectedLayer };
         blend.Click += LayerBlending_Click;
-        return new[] { add, remove, toggle, blend };
+        var activate = new MenuItem { Header = "Set active layer", IsEnabled = _viewModel.HasSelectedLayer };
+        activate.Click += SetActiveLayer_Click;
+        return new[] { add, remove, activate, toggle, blend };
     }
 
     private void Timeline_ContextRequested(object sender, ContextRequestedEventArgs e)

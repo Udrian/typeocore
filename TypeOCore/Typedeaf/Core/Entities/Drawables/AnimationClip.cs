@@ -16,6 +16,16 @@ public sealed class AnimationClip
     /// <summary>Gets or sets the animation layers.</summary>
     public List<AnimationLayer> Layers { get; set; } = new();
 
+    /// <summary>Enables exactly one layer while preserving its targets, poses and other settings.</summary>
+    public void SetActiveLayer(int index)
+    {
+        if (Layers == null || index < 0 || index >= Layers.Count)
+            throw new ArgumentOutOfRangeException(nameof(index), "Select a layer belonging to this animation.");
+        Validate();
+        for (var layer = 0; layer < Layers.Count; layer++)
+            Layers[layer].Disabled = layer != index;
+    }
+
     /// <summary>Gets the serialization options shared by pose recording and playback.</summary>
     public static JsonSerializerOptions SerializationOptions { get; } = CreateOptions();
 

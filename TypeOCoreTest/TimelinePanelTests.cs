@@ -19,6 +19,40 @@ namespace TypeOCoreTest;
 public class TimelinePanelTests
 {
     [Fact]
+    public void ActiveLayer_IsExplicitBatchedAndPreservesSelectedKeysAndOtherLayerSettings()
+    {
+        var clip = new AnimationClip { Layers = new()
+        {
+            new() { Name = "Idle", Blend = true, Weight = 0.3, Keyframes = new() { new() { Frame = 2, Locked = true } } },
+            new() { Name = "Walk" }, new() { Name = "Run", Disabled = true }
+        } };
+        var model = new TimelinePanelViewModel();
+        model.LoadClip(clip, new Dictionary<string, Component>());
+        var edits = 0;
+        model.Edited += () => edits++;
+        model.SelectedLayer = model.Layers[2];
+        model.SelectedLayer = model.Layers[0];
+        model.SelectKeyframe(model.SelectedLayer, 2);
+        Assert.Equal(0, edits);
+        Assert.Equal(new[] { false, false, true }, model.Layers.Select(layer => layer.Disabled));
+        model.SetActiveLayer();
+        Assert.Equal(1, edits);
+        Assert.Equal(new[] { false, true, true }, model.Layers.Select(layer => layer.Disabled));
+        Assert.Equal(2, model.SelectedKeyframe);
+        var saved = model.ExportClip();
+        Assert.True(saved.Layers[0].Blend);
+        Assert.Equal(0.3, saved.Layers[0].Weight);
+        Assert.True(saved.Layers[0].Keyframes[0].Locked);
+        model.SetActiveLayer();
+        Assert.Equal(1, edits);
+        var before = saved.ToJson();
+        Assert.Throws<ArgumentOutOfRangeException>(() => saved.SetActiveLayer(3));
+        Assert.Equal(before, saved.ToJson());
+        model.LoadClip(saved, new Dictionary<string, Component>());
+        Assert.Equal(new[] { false, true, true }, model.Layers.Select(layer => layer.Disabled));
+    }
+
+    [Fact]
     public void GeneratedKeyframes_MergeAtomicallyPreservingOtherValuesAndSettings()
     {
         var child = new Component();

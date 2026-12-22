@@ -212,6 +212,24 @@ public sealed class TimelinePanelViewModel : ViewModelBase
         }
     }
 
+    /// <summary>Enables the selected layer and disables the others as one saved edit.</summary>
+    public void SetActiveLayer()
+    {
+        if (SelectedLayer == null || Layers.All(layer => layer.Disabled == !ReferenceEquals(layer, SelectedLayer)))
+            return;
+        var clip = ExportClip();
+        clip.SetActiveLayer(Layers.IndexOf(SelectedLayer));
+        _loading = true;
+        try
+        {
+            for (var index = 0; index < Layers.Count; index++)
+                Layers[index].Disabled = clip.Layers[index].Disabled;
+        }
+        finally { _loading = false; }
+        NotifyState();
+        NotifyEdited();
+    }
+
     /// <summary>Gets the selected keyframe, if any.</summary>
     public int? SelectedKeyframe
     {

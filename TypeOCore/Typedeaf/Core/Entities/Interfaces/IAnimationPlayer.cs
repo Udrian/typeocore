@@ -14,4 +14,6 @@ public interface IAnimationPlayer
     void SetPreviewFrame(int? frame);
     /// <summary>Updates a child's designer base value while the editor controls preview.</summary>
     void SetPreviewBaseValue(TypeOObject child, string propertyName, object value) { }
+    /// <summary>Gets whether a direct child belongs to an enabled animation layer.</summary>
+    bool IsChildVisible(TypeOObject child) => true;
 }

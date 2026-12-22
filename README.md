@@ -25,8 +25,17 @@ timeline tracks retain their layer names when the sections are scrolled apart.
 Use **+** beside **Layers** to add a layer, and drag a layer's grip to reorder it.
 Right-click a layer to add or remove a layer, **Disable/Enable** its animation
 contribution, or open **Animation blending...**. Disabled layers keep their
-children and keyframes but do not affect playback; the children remain visible.
+children and keyframes but do not contribute poses or visibility. An animation
+child is drawn only when it belongs to at least one enabled layer; unassigned
+children and descendants of hidden animation branches are not drawn or picked
+in the viewer. This does not overwrite the child's **Hidden** property, which
+can still hide a child in an enabled layer.
 Disabled and blended layers display indicators in the layer list.
+Selecting a layer does not change visibility. Choose **Set active** above the
+layer list, or right-click a layer and choose **Set active layer**, to enable
+exactly that layer and disable all others as one undoable edit. With Basic2d,
+right-click an **AnimationEntity** in the Component Explorer and choose
+**Set active layer > layer name** to make the same saved change on that instance.
 
 Set properties in the Properties panel, place the playhead, and use **Add
 keyframe** to record the selected properties of every child in the layer. Adding
@@ -91,8 +100,8 @@ the panel still supports the original session-only marker UI.
 At runtime, `AnimationEntity` uses the normal entity child managers.
 Drawables render through the scene's draw stack and inherit the animation entity's
 position, scale, rotation, and origin through normal Entity2d transforms. Timeline
-layers update only their selected, recorded properties; other properties retain
-their normal behavior. **AutoPlay** defaults to true;
+layers update their selected, recorded properties and gate child visibility;
+other properties retain their normal behavior. **AutoPlay** defaults to true;
 use `Play()`, `Stop()`, `Seek(frame)`, and `Pause` to control playback.
 For hand-written setup, assign a validated `AnimationClip`, create children with
 matching layer target IDs, and call `PrepareAnimation()` after setup. Generated
