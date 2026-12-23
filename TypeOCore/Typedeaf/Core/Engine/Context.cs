@@ -507,6 +507,33 @@ namespace TypeOEngine.Typedeaf.Core
                 return true;
             }
 
+            /// <summary>Runs an action synchronously, dispatching update-thread calls to the game-frame thread.</summary>
+            /// <remarks>
+            /// Calls from the update thread are dispatched while the frame thread waits for the update.
+            /// Other callers run inline and must ensure any required graphics context is current.
+            /// Draw workers cannot synchronously dispatch because the frame thread waits for them.
+            /// </remarks>
+            /// <param name="action">The action to run.</param>
+            public void InvokeOnMainThread(Action action)
+            {
+                ArgumentNullException.ThrowIfNull(action);
+                if (Thread.CurrentThread != _updateThread)
+                {
+                    if (CanvasDrawCommandQueue.IsWorkerThread)
+                        throw new InvalidOperationException("Draw workers cannot synchronously invoke the main thread.");
+                    action();
+                    return;
+                }
+
+                _mainThreadUpdateAction = action;
+                _mainThreadUpdateRequested.Set();
+                _mainThreadUpdateCompleted.WaitOne();
+
+                var exception = _mainThreadUpdateException;
+                _mainThreadUpdateException = null;
+                exception?.Throw();
+            }
+
             private void UpdateComponent(IUpdatable updatable, double dt)
             {
                 if (updatable?.Pause != false)
@@ -514,13 +541,7 @@ namespace TypeOEngine.Typedeaf.Core
 
                 if (updatable is IMainThreadUpdatable)
                 {
-                    _mainThreadUpdateAction = () => updatable.Update(dt);
-                    _mainThreadUpdateRequested.Set();
-                    _mainThreadUpdateCompleted.WaitOne();
-
-                    var exception = _mainThreadUpdateException;
-                    _mainThreadUpdateException = null;
-                    exception?.Throw();
+                    InvokeOnMainThread(() => updatable.Update(dt));
                     return;
                 }
 
