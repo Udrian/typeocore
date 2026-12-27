@@ -3,6 +3,7 @@ using System.Runtime.Loader;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Threading;
 using TypeD.Models.Data;
 using TypeD.Models.Data.Hooks;
 using TypeD.Models.Data.SettingContexts;
@@ -99,6 +100,21 @@ public class ViewerReadOnlyTests
             Assert.Equal(1, delivered);
             var status = (Border)viewModel.GetType().GetProperty("ReadOnlyStatus", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(viewModel);
             Assert.True(status.IsVisible);
+
+            Dispatcher.UIThread.RunJobs();
+            var loads = viewers[1].LoadCount;
+            var unloads = viewers[1].UnloadCount;
+            hooks.Shoot(new BuildStatusChangedHook { Project = project, IsBuilding = true });
+            hooks.Shoot(new BuildStatusChangedHook { Project = project, IsComplete = true, Succeeded = false });
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(loads, viewers[1].LoadCount);
+            Assert.Equal(unloads, viewers[1].UnloadCount);
+            hooks.Shoot(new BuildStatusChangedHook { Project = project, IsBuilding = true });
+            hooks.Shoot(new BuildStatusChangedHook { Project = project, IsComplete = true, Succeeded = true });
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(loads + 1, viewers[1].LoadCount);
+            Assert.Equal(unloads + 1, viewers[1].UnloadCount);
+            Assert.Same(selected, viewers[1].Component);
 
             selected = new Component { ClassName = "Third" };
             hooks.Shoot(new ComponentFocusHook { Project = project, Component = selected, Root = true });
@@ -234,9 +250,11 @@ public class ViewerReadOnlyTests
         public Component Component { get; private set; }
         public ViewerCamera Camera { get; }
         public Action RenderFrame { get; set; }
+        public int LoadCount { get; private set; }
+        public int UnloadCount { get; private set; }
         public void Init() { }
-        public void Load(Component component) => Component = component;
-        public void Unload() => Component = null;
+        public void Load(Component component) { LoadCount++; Component = component; }
+        public void Unload() { UnloadCount++; Component = null; }
     }
 
     private sealed class TestTemplate : PanelPropertyTemplate
